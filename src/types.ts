@@ -97,6 +97,9 @@ export interface SiteSettings {
   description: string;
   logoText: string;
   telegramUrl: string;
+  telegramBotToken?: string;
+  telegramAdminChatId?: string;
+  telegramStorageChannelId?: string;
   contactEmail: string;
   downloadTimerSeconds: number;
   noticeText: string;

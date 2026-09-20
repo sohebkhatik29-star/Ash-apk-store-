@@ -7,6 +7,7 @@ import dotenv from 'dotenv';
 import { db } from './server/db.js';
 import { hashPassword, comparePassword, generateToken, requireAdminAuth, AuthRequest } from './server/auth.js';
 import { AppItem, Category, Banner, NewsArticle, SiteSettings } from './src/types.js';
+import { initTelegramBot, getTelegramBot } from './server/telegramBot.js';
 
 dotenv.config();
 
@@ -324,6 +325,27 @@ app.get('/api/download/file/:filename', (req: Request, res: Response) => {
     res.download(filePath, filename);
   } else {
     res.status(404).send('File not found');
+  }
+});
+
+// Direct Streaming Download endpoint from Telegram Storage CDN
+app.get('/api/download/telegram/:fileId/:filename?', async (req: Request, res: Response) => {
+  const { fileId, filename } = req.params;
+  const bot = getTelegramBot();
+  const safeFilename = filename || `app-download-${Date.now()}.apk`;
+
+  if (!bot) {
+    return res.status(503).json({ error: 'Telegram Bot Storage CDN is currently offline or bot token missing.' });
+  }
+
+  try {
+    const fileLink = await bot.getFileLink(fileId);
+    res.setHeader('Content-Disposition', `attachment; filename="${safeFilename}"`);
+    res.setHeader('Content-Type', 'application/vnd.android.package-archive');
+    return res.redirect(fileLink);
+  } catch (error: any) {
+    console.error('Error getting Telegram file link:', error);
+    return res.status(500).json({ error: 'Failed to stream file from Telegram.', details: error.message });
   }
 });
 
@@ -724,7 +746,60 @@ app.put('/api/admin/settings', requireAdminAuth, (req: AuthRequest, res: Respons
   };
   db.logActivity('UPDATE_SETTINGS', 'Updated site settings & configuration', req.user?.username || 'admin');
   db.save();
+
+  // If Telegram token was updated, re-initialize bot
+  if (req.body.telegramBotToken !== undefined) {
+    initTelegramBot();
+  }
+
   res.json(data.settings);
+});
+
+// Admin Telegram Bot Status & Restart endpoints
+app.get('/api/admin/telegram-bot/status', requireAdminAuth, async (req: AuthRequest, res: Response) => {
+  const bot = getTelegramBot();
+  const settings = db.getData().settings;
+  const token = process.env.TELEGRAM_BOT_TOKEN || settings.telegramBotToken;
+
+  if (!token) {
+    return res.json({
+      configured: false,
+      active: false,
+      message: 'No Telegram Bot Token provided.',
+    });
+  }
+
+  if (!bot) {
+    const result = initTelegramBot();
+    return res.json({
+      configured: true,
+      active: result.success,
+      message: result.message,
+    });
+  }
+
+  try {
+    const me = await bot.getMe();
+    return res.json({
+      configured: true,
+      active: true,
+      username: me.username,
+      firstName: me.first_name,
+      botId: me.id,
+      message: `Bot @${me.username} is connected and ready to receive APKs!`,
+    });
+  } catch (err: any) {
+    return res.json({
+      configured: true,
+      active: false,
+      message: `Error connecting to Telegram: ${err.message}`,
+    });
+  }
+});
+
+app.post('/api/admin/telegram-bot/restart', requireAdminAuth, (req: AuthRequest, res: Response) => {
+  const result = initTelegramBot();
+  res.json(result);
 });
 
 // Admin Activity Logs
@@ -783,6 +858,8 @@ async function startServer() {
 
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`[LiteApk] Server running on http://0.0.0.0:${PORT}`);
+    // Auto-initialize Telegram Bot if token is available
+    initTelegramBot();
   });
 }
 

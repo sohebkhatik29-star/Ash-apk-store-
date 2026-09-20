@@ -283,3 +283,30 @@ export async function adminUploadFile(file: File): Promise<{
   if (!res.ok) throw new Error(data.error || 'Failed to upload file');
   return data;
 }
+
+export interface TelegramBotStatus {
+  configured: boolean;
+  active: boolean;
+  username?: string;
+  firstName?: string;
+  botId?: number;
+  message: string;
+}
+
+export async function adminGetTelegramBotStatus(): Promise<TelegramBotStatus> {
+  const res = await fetch(`${API_BASE}/admin/telegram-bot/status`, {
+    headers: getAdminAuthHeader(),
+  });
+  if (!res.ok) throw new Error('Failed to get Telegram Bot status');
+  return res.json();
+}
+
+export async function adminRestartTelegramBot(): Promise<{ success: boolean; message: string }> {
+  const res = await fetch(`${API_BASE}/admin/telegram-bot/restart`, {
+    method: 'POST',
+    headers: getAdminAuthHeader(),
+  });
+  if (!res.ok) throw new Error('Failed to restart Telegram Bot');
+  return res.json();
+}
+

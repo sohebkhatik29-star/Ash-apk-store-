@@ -31,6 +31,11 @@ import {
   Loader2,
   Share2,
   Copy,
+  Bot,
+  Send,
+  Smartphone,
+  MessageSquare,
+  Check,
 } from 'lucide-react';
 import {
   AdminUser,
@@ -62,6 +67,9 @@ import {
   adminUpdateSettings,
   adminUpdateProfile,
   adminUploadFile,
+  adminGetTelegramBotStatus,
+  adminRestartTelegramBot,
+  TelegramBotStatus,
   API_BASE,
 } from '../lib/api.js';
 
@@ -72,7 +80,13 @@ interface AdminViewProps {
 
 export const AdminView: React.FC<AdminViewProps> = ({ onNavigateHome, onSelectApp }) => {
   const [adminUser, setAdminUser] = useState<AdminUser | null>(null);
-  const [activeTab, setActiveTab] = useState<'dashboard' | 'apps' | 'categories' | 'banners' | 'settings' | 'logs' | 'profile'>('dashboard');
+  const [activeTab, setActiveTab] = useState<'dashboard' | 'apps' | 'categories' | 'banners' | 'telegram-bot' | 'settings' | 'logs' | 'profile'>('dashboard');
+
+  // Telegram Bot State
+  const [botStatus, setBotStatus] = useState<TelegramBotStatus | null>(null);
+  const [botLoading, setBotLoading] = useState(false);
+  const [telegramTokenInput, setTelegramTokenInput] = useState('');
+  const [botRestartMsg, setBotRestartMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   // Login form state
   const [loginUsername, setLoginUsername] = useState('admin');
@@ -170,11 +184,56 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigateHome, onSelectAp
       setCategoriesList(catsData);
       setBannersList(bannersData);
       setSiteSettings(setsData);
+      setTelegramTokenInput(setsData.telegramBotToken || '');
       setActivityLogs(statsData.recentLogs || []);
+
+      adminGetTelegramBotStatus().then(setBotStatus).catch(() => {});
     } catch (err) {
       console.error('Failed to load admin data:', err);
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleSaveTelegramBotSettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!siteSettings) return;
+    setBotLoading(true);
+    setBotRestartMsg(null);
+    try {
+      const updated = await adminUpdateSettings({
+        ...siteSettings,
+        telegramBotToken: telegramTokenInput.trim(),
+      });
+      setSiteSettings(updated);
+      showToast('Telegram Bot token saved successfully!');
+      
+      const status = await adminRestartTelegramBot();
+      const newStatus = await adminGetTelegramBotStatus();
+      setBotStatus(newStatus);
+      setBotRestartMsg({
+        type: newStatus.active ? 'success' : 'error',
+        text: newStatus.active ? `Connected! Bot username: @${newStatus.username}` : (newStatus.message || 'Could not connect bot.'),
+      });
+    } catch (err: any) {
+      setBotRestartMsg({ type: 'error', text: err.message || 'Failed to save bot settings' });
+      showToast(err.message || 'Failed to save bot settings', 'error');
+    } finally {
+      setBotLoading(false);
+    }
+  };
+
+  const handleTestTelegramBot = async () => {
+    setBotLoading(true);
+    try {
+      const res = await adminRestartTelegramBot();
+      const status = await adminGetTelegramBotStatus();
+      setBotStatus(status);
+      showToast(status.active ? `Bot Connected: @${status.username}` : (status.message || 'Failed to connect'), status.active ? 'success' : 'error');
+    } catch (err: any) {
+      showToast(err.message || 'Error testing bot', 'error');
+    } finally {
+      setBotLoading(false);
     }
   };
 
@@ -728,6 +787,7 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigateHome, onSelectAp
           { id: 'apps', label: `Apps (${appsList.length})`, icon: Grid },
           { id: 'categories', label: `Categories (${categoriesList.length})`, icon: FolderTree },
           { id: 'banners', label: `Banners (${bannersList.length})`, icon: ImageIcon },
+          { id: 'telegram-bot', label: '🤖 Telegram Bot', icon: Bot },
           { id: 'settings', label: 'Site Settings', icon: Settings },
           { id: 'logs', label: 'Activity Logs', icon: History },
           { id: 'profile', label: 'Admin Profile', icon: Lock },
@@ -1318,6 +1378,166 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigateHome, onSelectAp
                 </div>
               </div>
             ))}
+          </div>
+        </div>
+      )}
+
+      {/* ---------------- TAB: TELEGRAM BOT AUTO-UPLOADER ---------------- */}
+      {activeTab === 'telegram-bot' && (
+        <div className="space-y-6 max-w-4xl">
+          {/* Bot Live Status Header Card */}
+          <div className="p-6 rounded-3xl bg-linear-to-br from-blue-600/10 via-indigo-600/5 to-cyan-500/10 border border-blue-500/20 shadow-xs">
+            <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+              <div className="flex items-center gap-4">
+                <div className="w-14 h-14 rounded-2xl bg-blue-600 text-white flex items-center justify-center shadow-md shrink-0">
+                  <Bot className="w-8 h-8" />
+                </div>
+                <div>
+                  <div className="flex items-center gap-2">
+                    <h3 className="text-lg font-black text-slate-900 dark:text-white">
+                      Telegram Bot Auto APK Uploader
+                    </h3>
+                    <span
+                      className={`px-2.5 py-0.5 rounded-full text-[11px] font-black uppercase tracking-wider flex items-center gap-1 ${
+                        botStatus?.active
+                          ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/80 dark:text-emerald-300'
+                          : 'bg-amber-100 text-amber-700 dark:bg-amber-950/80 dark:text-amber-300'
+                      }`}
+                    >
+                      <span className={`w-2 h-2 rounded-full ${botStatus?.active ? 'bg-emerald-500 animate-pulse' : 'bg-amber-500'}`} />
+                      {botStatus?.active ? 'Connected & Active' : 'Setup Required'}
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">
+                    Send APK files to your Telegram Bot. The bot prompts you step-by-step with interactive buttons and publishes the app to the website automatically!
+                  </p>
+                </div>
+              </div>
+
+              {botStatus?.active && botStatus.username && (
+                <a
+                  href={`https://t.me/${botStatus.username}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-bold text-xs flex items-center gap-2 transition-colors shrink-0 shadow-sm"
+                >
+                  <Send className="w-3.5 h-3.5" />
+                  <span>Open @{botStatus.username}</span>
+                </a>
+              )}
+            </div>
+
+            {botRestartMsg && (
+              <div
+                className={`mt-4 p-3 rounded-xl text-xs font-semibold flex items-center gap-2 ${
+                  botRestartMsg.type === 'success'
+                    ? 'bg-emerald-50 text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-200 border border-emerald-500/20'
+                    : 'bg-rose-50 text-rose-800 dark:bg-rose-950/50 dark:text-rose-200 border border-rose-500/20'
+                }`}
+              >
+                {botRestartMsg.type === 'success' ? <CheckCircle className="w-4 h-4 shrink-0" /> : <AlertTriangle className="w-4 h-4 shrink-0" />}
+                <span>{botRestartMsg.text}</span>
+              </div>
+            )}
+          </div>
+
+          {/* Token Configuration Card */}
+          <div className="bg-white dark:bg-slate-900 p-6 rounded-3xl border border-slate-200 dark:border-slate-800 space-y-4 shadow-xs">
+            <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
+              <div>
+                <h4 className="font-extrabold text-sm text-slate-900 dark:text-white">Bot Credentials & Connection</h4>
+                <p className="text-xs text-slate-500 dark:text-slate-400">Enter your Bot Token generated from @BotFather on Telegram.</p>
+              </div>
+              <button
+                type="button"
+                onClick={handleTestTelegramBot}
+                disabled={botLoading}
+                className="px-3 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
+              >
+                {botLoading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
+                <span>Test & Reconnect</span>
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveTelegramBotSettings} className="space-y-4">
+              <div>
+                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
+                  Telegram Bot API Token <span className="text-rose-500">*</span>
+                </label>
+                <div className="relative">
+                  <input
+                    type="text"
+                    placeholder="e.g. 7123456789:AAHq_Abc123xyz..."
+                    value={telegramTokenInput}
+                    onChange={(e) => setTelegramTokenInput(e.target.value)}
+                    className="w-full font-mono p-3 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+                  />
+                </div>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
+                  Telegram par <strong>@BotFather</strong> ko <code>/newbot</code> command bhej kar apna token banayein.
+                </p>
+              </div>
+
+              <div className="flex items-center gap-3 pt-2">
+                <button
+                  type="submit"
+                  disabled={botLoading}
+                  className="px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-black flex items-center gap-2 cursor-pointer transition-colors shadow-xs disabled:opacity-50"
+                >
+                  {botLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
+                  <span>Save Token & Connect Bot</span>
+                </button>
+              </div>
+            </form>
+          </div>
+
+          {/* Interactive Step-by-Step Guide Card */}
+          <div className="bg-white dark:bg-slate-900 p-6 rounded-3xl border border-slate-200 dark:border-slate-800 space-y-4 shadow-xs">
+            <h4 className="font-extrabold text-sm text-slate-900 dark:text-white flex items-center gap-2">
+              <span>📖 Bot se APK Kaise Upload Karein (Step-by-Step)</span>
+            </h4>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+              <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-100 dark:border-slate-800 space-y-1.5">
+                <span className="font-bold text-blue-600 dark:text-blue-400">Step 1: APK Send Karein</span>
+                <p className="text-slate-600 dark:text-slate-400 leading-relaxed">
+                  Apne Telegram Bot ko koi bhi <code>.apk</code> file document ke roop me bhej dijiye. Bot size aur file name khud detect kar lega.
+                </p>
+              </div>
+
+              <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-100 dark:border-slate-800 space-y-1.5">
+                <span className="font-bold text-blue-600 dark:text-blue-400">Step 2: App Details & Buttons</span>
+                <p className="text-slate-600 dark:text-slate-400 leading-relaxed">
+                  Bot aapse Title, Developer Name, Type (<strong>Game</strong> / <strong>App</strong>), Category, Status, Version aur Min Android requirement pochega.
+                </p>
+              </div>
+
+              <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-100 dark:border-slate-800 space-y-1.5">
+                <span className="font-bold text-emerald-600 dark:text-emerald-400">Step 3: ⏭ Skip Command Support</span>
+                <p className="text-slate-600 dark:text-slate-400 leading-relaxed">
+                  Agar kisi step ko fill nahi karna, toh screen par diye gaye <strong>[⏭ Skip]</strong> button ya <code>/skip</code> command se aage badh sakte hain.
+                </p>
+              </div>
+
+              <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-100 dark:border-slate-800 space-y-1.5">
+                <span className="font-bold text-emerald-600 dark:text-emerald-400">Step 4: [✅ YES] se Live Website Publish</span>
+                <p className="text-slate-600 dark:text-slate-400 leading-relaxed">
+                  Aakhri me bot summary dikhayega. <strong>[✅ YES, Upload]</strong> dabate hi app website par live ho jayega aur direct download link generate ho jayegi!
+                </p>
+              </div>
+            </div>
+
+            <div className="p-4 rounded-2xl bg-slate-100/80 dark:bg-slate-800/40 border border-slate-200/60 dark:border-slate-700/60 flex items-center justify-between text-xs">
+              <div>
+                <p className="font-bold text-slate-800 dark:text-slate-200">Useful Bot Commands</p>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  <code>/start</code> • <code>/skip</code> • <code>/cancel</code> • <code>/apps</code> • <code>/myid</code>
+                </p>
+              </div>
+              <span className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-[11px] font-bold">
+                Auto CDN Active
+              </span>
+            </div>
           </div>
         </div>
       )}
