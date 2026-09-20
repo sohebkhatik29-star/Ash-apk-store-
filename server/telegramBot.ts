@@ -1,9 +1,9 @@
-import { createRequire } from 'module';
+import * as TelegramBotPkg from 'node-telegram-bot-api';
 import { db } from './db.js';
 import { AppItem, AppType, DownloadLink } from '../src/types.js';
 
-const require = createRequire(import.meta.url);
-const TelegramBot = require('node-telegram-bot-api');
+// Compatible with both TypeScript ESM (dev) and esbuild CJS bundle (production)
+const TelegramBot: any = (TelegramBotPkg as any)?.default || TelegramBotPkg;
 type TelegramBot = any;
 
 interface UploadWizardSession {
