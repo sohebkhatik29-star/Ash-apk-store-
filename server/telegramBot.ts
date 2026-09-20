@@ -1,7 +1,10 @@
-// @ts-ignore
-import TelegramBot from 'node-telegram-bot-api';
+import { createRequire } from 'module';
 import { db } from './db.js';
 import { AppItem, AppType, DownloadLink } from '../src/types.js';
+
+const require = createRequire(import.meta.url);
+const TelegramBot = require('node-telegram-bot-api');
+type TelegramBot = any;
 
 interface UploadWizardSession {
   chatId: number;
