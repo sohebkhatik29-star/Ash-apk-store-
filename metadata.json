@@ -1,0 +1,6 @@
+{
+  "name": "AshApk - Classic Android APK & Mod Store",
+  "description": "Fast, verified Classic Android APK & MOD marketplace with virus-free signature checks, instant mirrors, and comprehensive app management.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
