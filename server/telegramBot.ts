@@ -1,9 +1,11 @@
-import * as TelegramBotPkg from 'node-telegram-bot-api';
+import TelegramBotModule from 'node-telegram-bot-api';
 import { db } from './db.js';
 import { AppItem, AppType, DownloadLink } from '../src/types.js';
 
-// Compatible with both TypeScript ESM (dev) and esbuild CJS bundle (production)
-const TelegramBot: any = (TelegramBotPkg as any)?.default || TelegramBotPkg;
+// Resolve TelegramBot constructor properly for tsx (ESM) and bundled CJS
+const TelegramBot: any = typeof TelegramBotModule === 'function'
+  ? TelegramBotModule
+  : (TelegramBotModule as any)?.default || TelegramBotModule;
 type TelegramBot = any;
 
 interface UploadWizardSession {
