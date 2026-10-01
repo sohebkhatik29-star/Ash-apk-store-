@@ -12,6 +12,28 @@ interface DownloadModalProps {
   telegramUrl?: string;
 }
 
+function resolveDirectDownloadUrl(app: AppItem, selectedLink: DownloadLink): string {
+  const url = (selectedLink.url || '').trim();
+
+  // External direct links
+  if ((url.startsWith('http://') || url.startsWith('https://')) && !url.includes('example.com')) {
+    return url;
+  }
+
+  // Telegram CDN / local uploads / any internal download API path set by bot or admin
+  if (
+    url.startsWith('/api/download/') ||
+    url.startsWith('/uploads/') ||
+    url.startsWith('api/download/') ||
+    url.startsWith('uploads/')
+  ) {
+    return url.startsWith('/') ? url : `/${url}`;
+  }
+
+  // Fallback to server-side resolver which also handles Telegram + uploads correctly
+  return `/api/download/app/${encodeURIComponent(app.slug)}/${encodeURIComponent(selectedLink.id)}`;
+}
+
 export const DownloadModal: React.FC<DownloadModalProps> = ({
   app,
   selectedLink,
@@ -27,9 +49,7 @@ export const DownloadModal: React.FC<DownloadModalProps> = ({
   const [openFaq, setOpenFaq] = useState<number | null>(null);
 
   const cleanFileName = `${app.slug}-${selectedLink.version.replace(/[^a-z0-9.]/gi, '-')}.apk`.toLowerCase();
-  const directDownloadUrl = selectedLink.url && selectedLink.url.startsWith('http') && !selectedLink.url.includes('example.com')
-    ? selectedLink.url
-    : `/api/download/app/${encodeURIComponent(app.slug)}/${encodeURIComponent(selectedLink.id)}`;
+  const directDownloadUrl = resolveDirectDownloadUrl(app, selectedLink);
 
   useEffect(() => {
     setCountdown(4);
