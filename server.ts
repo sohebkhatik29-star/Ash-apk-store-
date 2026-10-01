@@ -1,1 +1,1 @@
-SEE_FILE
+file:///home/workdir/artifacts/server_fixed.ts
