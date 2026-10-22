@@ -1,8 +1,9 @@
 import React, { useState, useEffect } from 'react';
 import { X, Download, ShieldCheck, CheckCircle2, ChevronDown, ChevronUp, Send, AlertTriangle, ExternalLink, HelpCircle } from 'lucide-react';
-import { AppItem, DownloadLink } from '../types.js';
+import { AppItem, DownloadLink, SiteSettings } from '../types.js';
 import { triggerDownload } from '../lib/api.js';
 import { useLanguage } from '../lib/i18n.js';
+import { AdBanner } from './AdBanner.js';
 
 interface DownloadModalProps {
   app: AppItem;
@@ -10,28 +11,7 @@ interface DownloadModalProps {
   onClose: () => void;
   onSelectOtherLink?: (link: DownloadLink) => void;
   telegramUrl?: string;
-}
-
-function resolveDirectDownloadUrl(app: AppItem, selectedLink: DownloadLink): string {
-  const url = (selectedLink.url || '').trim();
-
-  // External direct links
-  if ((url.startsWith('http://') || url.startsWith('https://')) && !url.includes('example.com')) {
-    return url;
-  }
-
-  // Telegram CDN / local uploads / any internal download API path set by bot or admin
-  if (
-    url.startsWith('/api/download/') ||
-    url.startsWith('/uploads/') ||
-    url.startsWith('api/download/') ||
-    url.startsWith('uploads/')
-  ) {
-    return url.startsWith('/') ? url : `/${url}`;
-  }
-
-  // Fallback to server-side resolver which also handles Telegram + uploads correctly
-  return `/api/download/app/${encodeURIComponent(app.slug)}/${encodeURIComponent(selectedLink.id)}`;
+  settings?: SiteSettings | null;
 }
 
 export const DownloadModal: React.FC<DownloadModalProps> = ({
@@ -40,6 +20,7 @@ export const DownloadModal: React.FC<DownloadModalProps> = ({
   onClose,
   onSelectOtherLink,
   telegramUrl,
+  settings,
 }) => {
   const { t, language } = useLanguage();
   const [countdown, setCountdown] = useState(4);
@@ -49,7 +30,12 @@ export const DownloadModal: React.FC<DownloadModalProps> = ({
   const [openFaq, setOpenFaq] = useState<number | null>(null);
 
   const cleanFileName = `${app.slug}-${selectedLink.version.replace(/[^a-z0-9.]/gi, '-')}.apk`.toLowerCase();
-  const directDownloadUrl = resolveDirectDownloadUrl(app, selectedLink);
+  const directDownloadUrl = selectedLink.url && selectedLink.url.startsWith('http') && !selectedLink.url.includes('example.com')
+    ? selectedLink.url
+    : `/api/download/app/${encodeURIComponent(app.slug)}/${encodeURIComponent(selectedLink.id)}`;
+
+  const isTelegramSource = !!app.telegramFileId || selectedLink.url.includes('telegram') || !!selectedLink.telegramFileId;
+  const telegramBotDownloadUrl = `https://t.me/Ash_mod_apk_bot?start=dl_${app.slug}`;
 
   useEffect(() => {
     setCountdown(4);
@@ -76,19 +62,24 @@ export const DownloadModal: React.FC<DownloadModalProps> = ({
       await triggerDownload(app.slug, selectedLink.id).catch(() => {});
       setDownloadStarted(true);
 
-      // Trigger standard browser file download
-      const link = document.createElement('a');
-      link.href = directDownloadUrl;
-      link.setAttribute('download', cleanFileName);
-      link.setAttribute('target', '_blank');
-      link.setAttribute('rel', 'noopener noreferrer');
-      document.body.appendChild(link);
-      link.click();
-      setTimeout(() => {
-        if (document.body.contains(link)) {
-          document.body.removeChild(link);
-        }
-      }, 500);
+      if (isTelegramSource) {
+        // Open instant Telegram Bot file delivery
+        window.open(telegramBotDownloadUrl, '_blank');
+      } else {
+        // Trigger standard browser file download
+        const link = document.createElement('a');
+        link.href = directDownloadUrl;
+        link.setAttribute('download', cleanFileName);
+        link.setAttribute('target', '_blank');
+        link.setAttribute('rel', 'noopener noreferrer');
+        document.body.appendChild(link);
+        link.click();
+        setTimeout(() => {
+          if (document.body.contains(link)) {
+            document.body.removeChild(link);
+          }
+        }, 500);
+      }
     } catch (err) {
       console.error('Download trigger error:', err);
       setDownloadStarted(true);
@@ -233,6 +224,18 @@ export const DownloadModal: React.FC<DownloadModalProps> = ({
                   <span>{downloadStarted ? (language === 'hi' ? 'फिर से डाउनलोड करें' : 'Download Again') : t('downloadNow')} ({selectedLink.size})</span>
                 </button>
 
+                {isTelegramSource && (
+                  <a
+                    href={telegramBotDownloadUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="w-full py-2.5 px-4 rounded-xl bg-sky-500 hover:bg-sky-400 text-white font-bold text-xs flex items-center justify-center gap-2 transition-all shadow-sm cursor-pointer"
+                  >
+                    <Send className="w-4 h-4" />
+                    <span>{language === 'hi' ? `⚡ Telegram Bot से डायरेक्ट APK पाएं (${selectedLink.size})` : `⚡ Get Full APK via Telegram Bot (${selectedLink.size})`}</span>
+                  </a>
+                )}
+
                 {downloadStarted && (
                   <div className="space-y-2">
                     <div className="p-2.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 flex items-center gap-2 text-left">
@@ -260,6 +263,11 @@ export const DownloadModal: React.FC<DownloadModalProps> = ({
               </div>
             )}
           </div>
+
+          {/* Adsterra Download Countdown / Modal Ad */}
+          {settings?.enableAds && settings?.adsterraDownloadBannerCode && (
+            <AdBanner code={settings.adsterraDownloadBannerCode} position="download" />
+          )}
 
           {/* Android installation safety note from reference video */}
           <div className="p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/20 text-xs text-slate-700 dark:text-slate-300 space-y-1.5">

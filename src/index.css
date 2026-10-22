@@ -1,24 +1,14 @@
 @import "tailwindcss";
 
-/* ONLY apply dark: styles when .dark class is on html — ignore system dark mode */
-@custom-variant dark (&:where(.dark, .dark *));
-
 @layer base {
-  html, body, #root {
-    background-color: #ffffff !important;
+  html, body {
+    background-color: #ffffff;
     color: #0f172a;
     font-family: 'Plus Jakarta Sans', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
-    color-scheme: light;
   }
 
-  html.dark, html.dark body, html.dark #root {
-    background-color: #020617 !important;
+  html.dark, html.dark body {
+    background-color: #020617;
     color: #f8fafc;
-    color-scheme: dark;
-  }
-
-  ::selection {
-    background-color: #10b981;
-    color: #ffffff;
   }
 }
