@@ -105,6 +105,16 @@ export interface SiteSettings {
   noticeText: string;
   showNotice: boolean;
   allowComments: boolean;
+  /** Master switch for ads */
+  adsEnabled?: boolean;
+  /** Banner under header / top of home (320x50, 728x90, responsive) */
+  adHeaderHtml?: string;
+  /** In-content banner between sections */
+  adInContentHtml?: string;
+  /** Above download options on app detail */
+  adDownloadHtml?: string;
+  /** Footer / bottom sticky optional */
+  adFooterHtml?: string;
 }
 
 export interface ActivityLog {
