@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "tsx server.ts",
     "build": "rm -rf dist && vite build && esbuild server.ts --bundle --platform=node --format=cjs --packages=external --sourcemap --outfile=dist/server.cjs",
-    "start": "node dist/server.cjs",
+    "start": "node -e \"const fs=require('fs');const {execSync}=require('child_process');if(!fs.existsSync('dist/server.cjs')||!fs.existsSync('dist/index.html')){console.log('[start] building...');execSync('npm run build',{stdio:'inherit'});}execSync('node dist/server.cjs',{stdio:'inherit'});\"",
     "start:bun": "bun server.ts",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
