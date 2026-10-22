@@ -5,7 +5,6 @@ import { BottomNav } from './components/BottomNav.js';
 import { SearchModal } from './components/SearchModal.js';
 import { Footer } from './components/Footer.js';
 
-// Views
 import { HomeView } from './views/HomeView.js';
 import { AppDetailView } from './views/AppDetailView.js';
 import { ListingView } from './views/ListingView.js';
@@ -23,26 +22,14 @@ export default function App() {
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
   const [settings, setSettings] = useState<SiteSettings | null>(null);
 
-  // Force clean WHITE / light theme for the whole website
-  const [darkMode, setDarkMode] = useState<boolean>(false);
-
+  // Permanent WHITE theme — never enable dark class
   useEffect(() => {
-    // Always start on light (white) — clear any old dark preference
     document.documentElement.classList.remove('dark');
+    document.documentElement.classList.add('light');
     localStorage.setItem('liteapk_theme', 'light');
+    localStorage.setItem('liteapk_language', 'en');
   }, []);
 
-  useEffect(() => {
-    if (darkMode) {
-      document.documentElement.classList.add('dark');
-      localStorage.setItem('liteapk_theme', 'dark');
-    } else {
-      document.documentElement.classList.remove('dark');
-      localStorage.setItem('liteapk_theme', 'light');
-    }
-  }, [darkMode]);
-
-  // Load site settings
   useEffect(() => {
     async function loadConfig() {
       try {
@@ -58,7 +45,6 @@ export default function App() {
     loadConfig();
   }, []);
 
-  // Sync with URL hash for navigation & shareable URLs
   useEffect(() => {
     const handleHashChange = () => {
       const hash = window.location.hash.replace(/^#\/?/, '');
@@ -118,16 +104,10 @@ export default function App() {
     navigateTo('app_detail', slug);
   };
 
-  const toggleDarkMode = () => {
-    setDarkMode((prev) => !prev);
-  };
-
   return (
-    <div className="min-h-screen bg-white text-slate-900 font-sans transition-colors duration-200 selection:bg-emerald-500 selection:text-white flex flex-col overflow-x-hidden w-full dark:bg-slate-950 dark:text-slate-100">
+    <div className="min-h-screen bg-white text-slate-900 font-sans transition-colors duration-200 selection:bg-emerald-500 selection:text-white flex flex-col overflow-x-hidden w-full">
       <Navbar
         settings={settings}
-        darkMode={darkMode}
-        onToggleDarkMode={toggleDarkMode}
         onOpenSearch={() => setIsSearchOpen(true)}
         onOpenDrawer={() => setIsDrawerOpen(true)}
         onNavigate={navigateTo}
@@ -139,8 +119,6 @@ export default function App() {
         onClose={() => setIsDrawerOpen(false)}
         currentView={currentView}
         onNavigate={navigateTo}
-        darkMode={darkMode}
-        onToggleDarkMode={toggleDarkMode}
         settings={settings}
       />
 
@@ -150,7 +128,7 @@ export default function App() {
         onSelectApp={handleSelectApp}
       />
 
-      <main className="flex-1 w-full max-w-7xl mx-auto px-3 sm:px-6 pt-3 sm:pt-6 bg-white dark:bg-transparent">
+      <main className="flex-1 w-full max-w-7xl mx-auto px-3 sm:px-6 pt-3 sm:pt-6 bg-white">
         {currentView === 'home' && (
           <HomeView
             settings={settings}
