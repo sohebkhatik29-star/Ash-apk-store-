@@ -3,8 +3,8 @@ services:
     name: ash-apk-store
     runtime: node
     plan: free
-    buildCommand: npm install && npm run build
-    startCommand: bun server.ts
+    buildCommand: rm -rf dist node_modules/.vite && npm install && npm run build
+    startCommand: NODE_ENV=production bun server.ts
     envVars:
       - key: NODE_VERSION
         value: "20"
