@@ -1,8 +1,11 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" class="light" style="color-scheme: light; background-color: #ffffff;">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#ffffff" />
+    <meta name="color-scheme" content="light" />
+    <meta name="ashapk-build" content="ads-settings-v2-20261022" />
     <title>AshApk - Classic Android APK & Mod Store</title>
     <meta name="description" content="Fast, verified Classic Android APK & MOD marketplace with virus-free signature checks, instant mirrors, and comprehensive app management." />
     <meta property="og:title" content="AshApk - Classic Android APK & Mod Store" />
@@ -15,10 +18,17 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <script>
+      // Force light theme before React loads (clears old dark preference)
+      try {
+        localStorage.setItem('liteapk_theme', 'light');
+        document.documentElement.classList.remove('dark');
+        document.documentElement.classList.add('light');
+      } catch (e) {}
+    </script>
   </head>
-  <body>
+  <body style="background-color: #ffffff; color: #0f172a; margin: 0;">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
-

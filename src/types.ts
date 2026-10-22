@@ -8,7 +8,6 @@ export interface DownloadLink {
   tag?: string;
   size: string;
   url: string;
-  telegramFileId?: string;
   note?: string;
 }
 
@@ -39,7 +38,6 @@ export interface AppItem {
   description: string;
   changelog: string[];
   downloadLinks: DownloadLink[];
-  telegramFileId?: string;
   status: 'published' | 'draft';
   featured: boolean;
   badgeText?: string;
@@ -107,12 +105,16 @@ export interface SiteSettings {
   noticeText: string;
   showNotice: boolean;
   allowComments: boolean;
-  enableAds?: boolean;
-  adsterraPopunderCode?: string;
-  adsterraHeaderBannerCode?: string;
-  adsterraInContentBannerCode?: string;
-  adsterraDownloadBannerCode?: string;
-  adsterraFooterBannerCode?: string;
+  /** Master switch for ads */
+  adsEnabled?: boolean;
+  /** Banner under header / top of home (320x50, 728x90, responsive) */
+  adHeaderHtml?: string;
+  /** In-content banner between sections */
+  adInContentHtml?: string;
+  /** Above download options on app detail */
+  adDownloadHtml?: string;
+  /** Footer / bottom sticky optional */
+  adFooterHtml?: string;
 }
 
 export interface ActivityLog {

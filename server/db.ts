@@ -50,12 +50,6 @@ function getInitialData(): DatabaseSchema {
       noticeText: 'All APK packages are scanned and verified 100% virus-free on AshApk.',
       showNotice: true,
       allowComments: true,
-      enableAds: false,
-      adsterraPopunderCode: '',
-      adsterraHeaderBannerCode: '',
-      adsterraInContentBannerCode: '',
-      adsterraDownloadBannerCode: '',
-      adsterraFooterBannerCode: '',
     },
     categories: [
       { id: 'cat_arcade', name: 'Arcade', slug: 'arcade', type: 'game', icon: 'Gamepad2', order: 1 },
