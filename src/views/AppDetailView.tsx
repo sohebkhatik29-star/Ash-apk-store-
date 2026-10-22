@@ -151,18 +151,9 @@ export const AppDetailView: React.FC<AppDetailViewProps> = ({ slug, onNavigate, 
               )}
             </div>
             <div className="flex-1 min-w-0">
-              <div className="flex flex-wrap items-center gap-1.5 mb-1.5">
+              <div className="flex flex-wrap gap-1.5 mb-1.5">
                 {app.isMod && <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-amber-500 text-slate-950">MOD</span>}
                 {app.isEditorChoice && <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-rose-500 text-white">TOP</span>}
-                <button
-                  type="button"
-                  onClick={handleShareApp}
-                  aria-label="Share app"
-                  title={shareCopied ? (t('linkCopied') || 'Copied!') : (t('share') || 'Share')}
-                  className="ml-auto sm:ml-0 p-1.5 rounded-full bg-slate-100 hover:bg-emerald-100 text-slate-600 hover:text-emerald-600 transition-colors cursor-pointer"
-                >
-                  <Share2 className="w-4 h-4" />
-                </button>
               </div>
               <h1 className="text-xl sm:text-2xl font-black text-slate-900">{app.title} {app.version}</h1>
               <p className="text-sm font-semibold text-slate-500">{app.developer}</p>
@@ -177,35 +168,37 @@ export const AppDetailView: React.FC<AppDetailViewProps> = ({ slug, onNavigate, 
 
           <p className="mt-3 text-sm text-slate-600 line-clamp-3">{app.shortDescription}</p>
 
-          <div className="mt-5 grid grid-cols-4 gap-2 py-3 px-2 rounded-2xl bg-slate-50 border border-slate-200 text-center">
+          <div className="mt-5 grid grid-cols-5 gap-1 sm:gap-2 py-3 px-1.5 sm:px-2 rounded-2xl bg-slate-50 border border-slate-200 text-center">
             <div className="border-r border-slate-200">
-              <span className="block text-[10px] uppercase font-bold text-slate-400">Version</span>
-              <span className="text-sm font-black text-slate-800">{app.version}</span>
+              <span className="block text-[9px] sm:text-[10px] uppercase font-bold text-slate-400">Version</span>
+              <span className="text-xs sm:text-sm font-black text-slate-800">{app.version}</span>
             </div>
             <div className="border-r border-slate-200">
-              <span className="block text-[10px] uppercase font-bold text-slate-400">Size</span>
-              <span className="text-sm font-black text-slate-800">{app.size}</span>
+              <span className="block text-[9px] sm:text-[10px] uppercase font-bold text-slate-400">Size</span>
+              <span className="text-xs sm:text-sm font-black text-slate-800">{app.size}</span>
             </div>
             <div className="border-r border-slate-200">
-              <span className="block text-[10px] uppercase font-bold text-slate-400">Downloads</span>
-              <span className="text-sm font-black text-slate-800">{formatCount(app.downloads || 0)}</span>
+              <span className="block text-[9px] sm:text-[10px] uppercase font-bold text-slate-400">Downloads</span>
+              <span className="text-xs sm:text-sm font-black text-slate-800">{formatCount(app.downloads || 0)}</span>
+            </div>
+            <div className="border-r border-slate-200">
+              <span className="block text-[9px] sm:text-[10px] uppercase font-bold text-slate-400">Rating</span>
+              <span className="flex items-center justify-center gap-0.5 text-xs sm:text-sm font-black text-amber-500">
+                <Star className="w-3.5 h-3.5 fill-amber-400" />{app.rating}
+              </span>
             </div>
             <div>
-              <span className="block text-[10px] uppercase font-bold text-slate-400">Rating</span>
-              <div className="flex items-center justify-center gap-1.5">
-                <span className="flex items-center gap-0.5 text-sm font-black text-amber-500">
-                  <Star className="w-3.5 h-3.5 fill-amber-400" />{app.rating}
-                </span>
-                <button
-                  type="button"
-                  onClick={handleShareApp}
-                  aria-label="Share app"
-                  title={shareCopied ? (t('linkCopied') || 'Copied!') : (t('share') || 'Share')}
-                  className="p-1 rounded-full hover:bg-emerald-100 text-slate-500 hover:text-emerald-600 transition-colors cursor-pointer"
-                >
-                  <Share2 className="w-3.5 h-3.5" />
-                </button>
-              </div>
+              <span className="block text-[9px] sm:text-[10px] uppercase font-bold text-slate-400">Share</span>
+              <button
+                type="button"
+                onClick={handleShareApp}
+                aria-label="Share app"
+                title={shareCopied ? (t('linkCopied') || 'Copied!') : (t('share') || 'Share')}
+                className="inline-flex items-center justify-center gap-1 mx-auto mt-0.5 px-2 py-0.5 rounded-lg text-emerald-600 hover:bg-emerald-50 font-black text-xs sm:text-sm transition-colors cursor-pointer"
+              >
+                <Share2 className="w-3.5 h-3.5" />
+                <span className="hidden xs:inline sm:inline">{shareCopied ? 'Done' : 'Share'}</span>
+              </button>
             </div>
           </div>
 
