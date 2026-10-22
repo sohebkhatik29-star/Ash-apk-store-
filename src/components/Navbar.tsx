@@ -1,5 +1,5 @@
 import React from 'react';
-import { Menu, Search, Shield, Share2 } from 'lucide-react';
+import { Menu, Search, Share2 } from 'lucide-react';
 import { SiteSettings } from '../types.js';
 import { useLanguage } from '../lib/i18n.js';
 import { AshApkLogo } from './AshApkLogo.js';
@@ -114,17 +114,6 @@ export const Navbar: React.FC<NavbarProps> = ({
                 {t('linkCopied')}
               </span>
             )}
-          </button>
-
-          <button
-            id="btn-admin-portal"
-            onClick={() => onNavigate('admin')}
-            title="Admin Dashboard"
-            aria-label="Admin Dashboard"
-            className="flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-emerald-700 bg-emerald-100/70 border border-emerald-300 hover:bg-emerald-200 rounded-full transition-colors cursor-pointer"
-          >
-            <Shield className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">{t('navAdmin')}</span>
           </button>
         </div>
       </div>
