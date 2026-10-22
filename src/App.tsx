@@ -23,12 +23,14 @@ export default function App() {
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
   const [settings, setSettings] = useState<SiteSettings | null>(null);
 
-  // Clean White Background state by default
-  const [darkMode, setDarkMode] = useState<boolean>(() => {
-    const saved = localStorage.getItem('liteapk_theme');
-    if (saved === 'dark') return true;
-    return false; // Default clean pure white background
-  });
+  // Force clean WHITE / light theme for the whole website
+  const [darkMode, setDarkMode] = useState<boolean>(false);
+
+  useEffect(() => {
+    // Always start on light (white) — clear any old dark preference
+    document.documentElement.classList.remove('dark');
+    localStorage.setItem('liteapk_theme', 'light');
+  }, []);
 
   useEffect(() => {
     if (darkMode) {
@@ -86,7 +88,7 @@ export default function App() {
     };
 
     window.addEventListener('hashchange', handleHashChange);
-    handleHashChange(); // Run on initial load
+    handleHashChange();
 
     return () => window.removeEventListener('hashchange', handleHashChange);
   }, []);
@@ -121,8 +123,7 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 font-sans transition-colors duration-200 selection:bg-emerald-500 selection:text-white flex flex-col overflow-x-hidden w-full">
-      {/* Top Navbar */}
+    <div className="min-h-screen bg-white text-slate-900 font-sans transition-colors duration-200 selection:bg-emerald-500 selection:text-white flex flex-col overflow-x-hidden w-full dark:bg-slate-950 dark:text-slate-100">
       <Navbar
         settings={settings}
         darkMode={darkMode}
@@ -133,7 +134,6 @@ export default function App() {
         currentView={currentView}
       />
 
-      {/* Slide-out mobile drawer menu matching video */}
       <DrawerMenu
         isOpen={isDrawerOpen}
         onClose={() => setIsDrawerOpen(false)}
@@ -144,15 +144,13 @@ export default function App() {
         settings={settings}
       />
 
-      {/* Global Quick Search Popup Modal */}
       <SearchModal
         isOpen={isSearchOpen}
         onClose={() => setIsSearchOpen(false)}
         onSelectApp={handleSelectApp}
       />
 
-      {/* Main Page Body Container */}
-      <main className="flex-1 w-full max-w-7xl mx-auto px-3 sm:px-6 pt-3 sm:pt-6">
+      <main className="flex-1 w-full max-w-7xl mx-auto px-3 sm:px-6 pt-3 sm:pt-6 bg-white dark:bg-transparent">
         {currentView === 'home' && (
           <HomeView
             settings={settings}
@@ -229,10 +227,8 @@ export default function App() {
         )}
       </main>
 
-      {/* Footer */}
       <Footer settings={settings} onNavigate={navigateTo} />
 
-      {/* Mobile Sticky Bottom Navigation (Hidden on Admin screen) */}
       {currentView !== 'admin' && (
         <BottomNav currentView={currentView} onNavigate={navigateTo} />
       )}
