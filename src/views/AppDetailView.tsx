@@ -5,6 +5,7 @@ import {
   Star,
   ShieldCheck,
   Sparkles,
+  Share2,
 } from 'lucide-react';
 import { AppItem, DownloadLink, AppComment, SiteSettings } from '../types.js';
 import { fetchAppDetail, fetchComments, submitComment } from '../lib/api.js';
@@ -42,11 +43,40 @@ export const AppDetailView: React.FC<AppDetailViewProps> = ({ slug, onNavigate, 
   const [submittingReview, setSubmittingReview] = useState(false);
   const [reviewSuccess, setReviewSuccess] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [shareCopied, setShareCopied] = useState(false);
   const downloadSectionRef = useRef<HTMLDivElement>(null);
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
     setTimeout(() => setToastMessage((prev) => (prev === msg ? null : prev)), 3000);
+  };
+
+  const handleShareApp = async () => {
+    if (!app) return;
+    const shareData = {
+      title: `${app.title} ${app.version} - AshApk`,
+      text: app.shortDescription || `Download ${app.title} APK safely on AshApk`,
+      url: window.location.href,
+    };
+    try {
+      if (navigator.share) {
+        await navigator.share(shareData);
+      } else {
+        await navigator.clipboard.writeText(window.location.href);
+        setShareCopied(true);
+        showToast(t('linkCopied') || 'Link copied!');
+        setTimeout(() => setShareCopied(false), 2000);
+      }
+    } catch {
+      try {
+        await navigator.clipboard.writeText(window.location.href);
+        setShareCopied(true);
+        showToast(t('linkCopied') || 'Link copied!');
+        setTimeout(() => setShareCopied(false), 2000);
+      } catch {
+        showToast('Share failed');
+      }
+    }
   };
 
   useEffect(() => {
@@ -121,9 +151,18 @@ export const AppDetailView: React.FC<AppDetailViewProps> = ({ slug, onNavigate, 
               )}
             </div>
             <div className="flex-1 min-w-0">
-              <div className="flex flex-wrap gap-1.5 mb-1.5">
+              <div className="flex flex-wrap items-center gap-1.5 mb-1.5">
                 {app.isMod && <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-amber-500 text-slate-950">MOD</span>}
                 {app.isEditorChoice && <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-rose-500 text-white">TOP</span>}
+                <button
+                  type="button"
+                  onClick={handleShareApp}
+                  aria-label="Share app"
+                  title={shareCopied ? (t('linkCopied') || 'Copied!') : (t('share') || 'Share')}
+                  className="ml-auto sm:ml-0 p-1.5 rounded-full bg-slate-100 hover:bg-emerald-100 text-slate-600 hover:text-emerald-600 transition-colors cursor-pointer"
+                >
+                  <Share2 className="w-4 h-4" />
+                </button>
               </div>
               <h1 className="text-xl sm:text-2xl font-black text-slate-900">{app.title} {app.version}</h1>
               <p className="text-sm font-semibold text-slate-500">{app.developer}</p>
@@ -153,9 +192,20 @@ export const AppDetailView: React.FC<AppDetailViewProps> = ({ slug, onNavigate, 
             </div>
             <div>
               <span className="block text-[10px] uppercase font-bold text-slate-400">Rating</span>
-              <span className="flex items-center justify-center gap-0.5 text-sm font-black text-amber-500">
-                <Star className="w-3.5 h-3.5 fill-amber-400" />{app.rating}
-              </span>
+              <div className="flex items-center justify-center gap-1.5">
+                <span className="flex items-center gap-0.5 text-sm font-black text-amber-500">
+                  <Star className="w-3.5 h-3.5 fill-amber-400" />{app.rating}
+                </span>
+                <button
+                  type="button"
+                  onClick={handleShareApp}
+                  aria-label="Share app"
+                  title={shareCopied ? (t('linkCopied') || 'Copied!') : (t('share') || 'Share')}
+                  className="p-1 rounded-full hover:bg-emerald-100 text-slate-500 hover:text-emerald-600 transition-colors cursor-pointer"
+                >
+                  <Share2 className="w-3.5 h-3.5" />
+                </button>
+              </div>
             </div>
           </div>
 
