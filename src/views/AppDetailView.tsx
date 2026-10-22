@@ -93,6 +93,17 @@ export const AppDetailView: React.FC<AppDetailViewProps> = ({ slug, onNavigate, 
   }
 
   const shots = (app.screenshots || []).filter((s) => s && String(s).trim());
+  const links = app.downloadLinks || [];
+
+  const openDownload = (link?: DownloadLink) => {
+    const target = link || links[0];
+    if (target) {
+      setSelectedDownloadLink(target);
+    } else {
+      showToast('No download link available');
+      downloadSectionRef.current?.scrollIntoView({ behavior: 'smooth' });
+    }
+  };
 
   return (
     <div className="space-y-6 pb-12">
@@ -162,7 +173,8 @@ export const AppDetailView: React.FC<AppDetailViewProps> = ({ slug, onNavigate, 
 
           <div className="mt-5">
             <button
-              onClick={() => downloadSectionRef.current?.scrollIntoView({ behavior: 'smooth' })}
+              type="button"
+              onClick={() => openDownload()}
               className="w-full py-3.5 rounded-2xl bg-emerald-600 hover:bg-emerald-500 text-white font-black text-base shadow-lg flex items-center justify-center gap-2 cursor-pointer"
             >
               <Download className="w-5 h-5" />
@@ -248,10 +260,11 @@ export const AppDetailView: React.FC<AppDetailViewProps> = ({ slug, onNavigate, 
 
       <section ref={downloadSectionRef} className="rounded-3xl bg-white border border-slate-200 p-5 space-y-3">
         <h3 className="text-sm font-extrabold text-slate-800">{t('downloadOptions')}</h3>
-        {(app.downloadLinks || []).map((link) => (
+        {links.map((link) => (
           <button
             key={link.id}
-            onClick={() => setSelectedDownloadLink(link)}
+            type="button"
+            onClick={() => openDownload(link)}
             className="w-full flex items-center justify-between p-4 rounded-2xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-left cursor-pointer"
           >
             <div>
@@ -261,7 +274,7 @@ export const AppDetailView: React.FC<AppDetailViewProps> = ({ slug, onNavigate, 
             <Download className="w-5 h-5 text-emerald-600" />
           </button>
         ))}
-        {(app.downloadLinks || []).length === 0 && <p className="text-sm text-slate-400">No download links configured.</p>}
+        {links.length === 0 && <p className="text-sm text-slate-400">No download links configured.</p>}
       </section>
 
       {relatedApps.length > 0 && (
@@ -281,9 +294,10 @@ export const AppDetailView: React.FC<AppDetailViewProps> = ({ slug, onNavigate, 
       {selectedDownloadLink && (
         <DownloadModal
           app={app}
-          link={selectedDownloadLink}
-          timerSeconds={settings?.downloadTimerSeconds ?? 4}
+          selectedLink={selectedDownloadLink}
           onClose={() => setSelectedDownloadLink(null)}
+          onSelectOtherLink={(link) => setSelectedDownloadLink(link)}
+          telegramUrl={settings?.telegramUrl}
         />
       )}
 
