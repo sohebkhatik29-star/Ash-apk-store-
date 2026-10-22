@@ -5,6 +5,13 @@ import { db } from './db.js';
 import { requireAdminAuth, AuthRequest, hashPassword } from './auth.js';
 import { AppItem, Category, Banner, SiteSettings } from '../src/types.js';
 
+function cleanScreenshotList(raw: any): string[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .map((s: any) => String(s || '').trim())
+    .filter((s: string) => s.startsWith('http') || s.startsWith('/'));
+}
+
 export function setupAdminRoutes(app: Express, uploadsDir: string) {
   const storage = multer.diskStorage({
     destination: (_req, _file, cb) => cb(null, uploadsDir),
@@ -35,6 +42,7 @@ export function setupAdminRoutes(app: Express, uploadsDir: string) {
       return res.status(400).json({ error: 'Title, developer, and category are required' });
     }
     const slug = (raw.slug || raw.title).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
+    const screenshots = cleanScreenshotList(raw.screenshots);
     const newApp: AppItem = {
       id: `app_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
       title: raw.title.trim(),
@@ -47,7 +55,7 @@ export function setupAdminRoutes(app: Express, uploadsDir: string) {
       minAndroid: raw.minAndroid || 'Android 6.0+',
       packageName: raw.packageName || `com.${raw.developer.toLowerCase().replace(/[^a-z0-9]/g, '')}.${slug.replace(/[^a-z0-9]/g, '')}`,
       rating: Number(raw.rating) || 4.5,
-      totalRatings: Number(raw.totalRatings) || 10,
+      totalRatings: Number(raw.totalRatings) || 0,
       views: Number(raw.views) || 0,
       downloads: Number(raw.downloads) || 0,
       isEditorChoice: Boolean(raw.isEditorChoice),
@@ -56,11 +64,9 @@ export function setupAdminRoutes(app: Express, uploadsDir: string) {
       isPaidFree: Boolean(raw.isPaidFree),
       badgeText: raw.badgeText || '',
       modFeatures: raw.modFeatures || '',
-      icon: raw.icon || 'https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?w=200&auto=format&fit=crop&q=80',
-      banner: raw.banner || 'https://images.unsplash.com/photo-1550745165-9bc0b252726f?w=1200&auto=format&fit=crop&q=80',
-      screenshots: Array.isArray(raw.screenshots) && raw.screenshots.length > 0 ? raw.screenshots : [
-        'https://images.unsplash.com/photo-1542751371-adc38448a05e?w=800&auto=format&fit=crop&q=80'
-      ],
+      icon: raw.icon || '',
+      banner: raw.banner || '',
+      screenshots,
       shortDescription: raw.shortDescription || raw.title,
       description: raw.description || raw.shortDescription || raw.title,
       changelog: Array.isArray(raw.changelog) ? raw.changelog : ['Initial release'],
@@ -82,12 +88,20 @@ export function setupAdminRoutes(app: Express, uploadsDir: string) {
     if (index === -1) return res.status(404).json({ error: 'App not found' });
     const existing = data.apps[index];
     const raw = req.body;
+    const screenshots = Array.isArray(raw.screenshots)
+      ? cleanScreenshotList(raw.screenshots)
+      : (existing.screenshots || []);
     const updated: AppItem = {
       ...existing,
       ...raw,
       id: existing.id,
       createdAt: existing.createdAt,
       updatedAt: new Date().toISOString(),
+      downloads: raw.downloads !== undefined ? Number(raw.downloads) : existing.downloads,
+      views: raw.views !== undefined ? Number(raw.views) : existing.views,
+      rating: raw.rating !== undefined ? Number(raw.rating) : existing.rating,
+      totalRatings: raw.totalRatings !== undefined ? Number(raw.totalRatings) : existing.totalRatings,
+      screenshots,
       downloadLinks: Array.isArray(raw.downloadLinks) ? raw.downloadLinks : existing.downloadLinks,
     };
     data.apps[index] = updated;
