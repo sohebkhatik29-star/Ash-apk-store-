@@ -1,12 +1,12 @@
 import React, { useState, useEffect } from 'react';
 import {
   Shield, LayoutDashboard, Grid, Settings, LogOut, Plus, Trash2, Edit2,
-  Search, Eye, EyeOff, Download, Loader2, Save, Bot, CheckCircle, XCircle,
+  Eye, EyeOff, Loader2, Bot, Menu, X, Home,
 } from 'lucide-react';
-import { AdminUser, DashboardStats, AppItem, Category, Banner, SiteSettings, DownloadLink } from '../types.js';
+import { AdminUser, DashboardStats, AppItem, Category, SiteSettings, DownloadLink } from '../types.js';
 import {
   adminLogin, adminGetMe, adminGetStats, adminGetApps, adminCreateApp, adminUpdateApp,
-  adminDeleteApp, fetchCategories, fetchBanners, fetchSettings, adminUpdateSettings,
+  adminDeleteApp, fetchCategories, fetchSettings, adminUpdateSettings,
   adminUploadFile, adminGetTelegramBotStatus, adminRestartTelegramBot, TelegramBotStatus,
 } from '../lib/api.js';
 
@@ -40,6 +40,7 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigateHome, onSelectAp
   const [deleteTarget, setDeleteTarget] = useState<{ type: string; id: string; title: string } | null>(null);
   const [deleteLoading, setDeleteLoading] = useState(false);
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   const showToast = (message: string, type: 'success' | 'error' = 'success') => {
     setToast({ message, type });
@@ -192,6 +193,11 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigateHome, onSelectAp
     !appSearch || a.title.toLowerCase().includes(appSearch.toLowerCase()) || a.developer.toLowerCase().includes(appSearch.toLowerCase())
   );
 
+  const switchTab = (tab: typeof activeTab) => {
+    setActiveTab(tab);
+    setMobileMenuOpen(false);
+  };
+
   if (!adminUser) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-slate-50 p-4">
@@ -213,114 +219,203 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigateHome, onSelectAp
     );
   }
 
+  const navItems = [
+    { id: 'dashboard' as const, label: 'Dashboard', Icon: LayoutDashboard },
+    { id: 'apps' as const, label: 'Apps', Icon: Grid },
+    { id: 'telegram-bot' as const, label: 'Bot', Icon: Bot },
+    { id: 'settings' as const, label: 'Settings', Icon: Settings },
+  ];
+
   return (
-    <div className="min-h-screen bg-slate-50 flex">
-      <aside className="w-56 bg-white border-r border-slate-200 p-4 flex flex-col gap-1 shrink-0">
-        <div className="font-black text-emerald-600 mb-4 flex items-center gap-2"><Shield className="w-5 h-5" /> Admin</div>
-        {([
-          ['dashboard', 'Dashboard', LayoutDashboard],
-          ['apps', 'Apps', Grid],
-          ['telegram-bot', 'Telegram Bot', Bot],
-          ['settings', 'Settings', Settings],
-        ] as const).map(([id, label, Icon]) => (
-          <button key={id} onClick={() => setActiveTab(id)} className={`flex items-center gap-2 px-3 py-2 rounded-xl text-sm font-bold cursor-pointer ${activeTab === id ? 'bg-emerald-50 text-emerald-700' : 'text-slate-600 hover:bg-slate-50'}`}>
+    <div className="min-h-screen bg-slate-50 flex flex-col">
+      <header className="sticky top-0 z-40 bg-white border-b border-slate-200 px-4 py-3 flex items-center justify-between gap-3">
+        <div className="flex items-center gap-2">
+          <Shield className="w-6 h-6 text-emerald-600" />
+          <span className="font-black text-slate-900">Admin</span>
+        </div>
+        <div className="flex items-center gap-2">
+          <button onClick={onNavigateHome} className="p-2 rounded-xl text-slate-500 hover:bg-slate-100 cursor-pointer" title="View site">
+            <Home className="w-5 h-5" />
+          </button>
+          <button onClick={handleLogout} className="p-2 rounded-xl text-rose-500 hover:bg-rose-50 cursor-pointer" title="Logout">
+            <LogOut className="w-5 h-5" />
+          </button>
+          <button onClick={() => setMobileMenuOpen(!mobileMenuOpen)} className="p-2 rounded-xl text-slate-600 hover:bg-slate-100 cursor-pointer sm:hidden">
+            {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
+          </button>
+        </div>
+      </header>
+
+      <div className="hidden sm:flex bg-white border-b border-slate-200 px-4 gap-1 overflow-x-auto">
+        {navItems.map(({ id, label, Icon }) => (
+          <button
+            key={id}
+            onClick={() => switchTab(id)}
+            className={`flex items-center gap-2 px-4 py-3 text-sm font-bold border-b-2 cursor-pointer whitespace-nowrap ${
+              activeTab === id ? 'border-emerald-600 text-emerald-700' : 'border-transparent text-slate-500 hover:text-slate-800'
+            }`}
+          >
             <Icon className="w-4 h-4" />{label}
           </button>
         ))}
-        <div className="mt-auto pt-4 space-y-1">
-          <button onClick={onNavigateHome} className="w-full text-left px-3 py-2 text-sm text-slate-500 cursor-pointer">View Site</button>
-          <button onClick={handleLogout} className="w-full flex items-center gap-2 px-3 py-2 text-sm text-rose-600 cursor-pointer"><LogOut className="w-4 h-4" />Logout</button>
-        </div>
-      </aside>
+      </div>
 
-      <main className="flex-1 p-6 overflow-auto">
+      {mobileMenuOpen && (
+        <div className="sm:hidden bg-white border-b border-slate-200 px-2 py-2 space-y-1">
+          {navItems.map(({ id, label, Icon }) => (
+            <button
+              key={id}
+              onClick={() => switchTab(id)}
+              className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-bold cursor-pointer ${
+                activeTab === id ? 'bg-emerald-50 text-emerald-700' : 'text-slate-600 hover:bg-slate-50'
+              }`}
+            >
+              <Icon className="w-5 h-5" />{label}
+            </button>
+          ))}
+        </div>
+      )}
+
+      <main className="flex-1 p-4 sm:p-6 max-w-5xl mx-auto w-full pb-24 sm:pb-6">
         {loading && <div className="text-slate-400 text-sm mb-4">Loading...</div>}
 
         {activeTab === 'dashboard' && stats && (
           <div className="space-y-4">
-            <h2 className="text-xl font-black">Dashboard</h2>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-              <div className="p-4 rounded-2xl bg-white border border-slate-200"><div className="text-xs text-slate-400 font-bold">APPS</div><div className="text-2xl font-black">{stats.totalApps}</div></div>
-              <div className="p-4 rounded-2xl bg-white border border-slate-200"><div className="text-xs text-slate-400 font-bold">DOWNLOADS</div><div className="text-2xl font-black">{(stats.totalDownloads || 0).toLocaleString()}</div></div>
-              <div className="p-4 rounded-2xl bg-white border border-slate-200"><div className="text-xs text-slate-400 font-bold">VIEWS</div><div className="text-2xl font-black">{(stats.totalViews || 0).toLocaleString()}</div></div>
-              <div className="p-4 rounded-2xl bg-white border border-slate-200"><div className="text-xs text-slate-400 font-bold">PUBLISHED</div><div className="text-2xl font-black">{stats.publishedApps ?? appsList.filter(a => a.status === 'published').length}</div></div>
+            <h2 className="text-xl font-black text-slate-900">Dashboard</h2>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="p-4 rounded-2xl bg-white border border-slate-200 shadow-sm">
+                <div className="text-[10px] uppercase tracking-wide text-slate-400 font-bold">Apps</div>
+                <div className="text-2xl font-black text-slate-900 mt-1">{stats.totalApps ?? appsList.length}</div>
+              </div>
+              <div className="p-4 rounded-2xl bg-white border border-slate-200 shadow-sm">
+                <div className="text-[10px] uppercase tracking-wide text-slate-400 font-bold">Downloads</div>
+                <div className="text-2xl font-black text-slate-900 mt-1">{(stats.totalDownloads || 0).toLocaleString()}</div>
+              </div>
+              <div className="p-4 rounded-2xl bg-white border border-slate-200 shadow-sm">
+                <div className="text-[10px] uppercase tracking-wide text-slate-400 font-bold">Views</div>
+                <div className="text-2xl font-black text-slate-900 mt-1">{(stats.totalViews || 0).toLocaleString()}</div>
+              </div>
+              <div className="p-4 rounded-2xl bg-white border border-slate-200 shadow-sm">
+                <div className="text-[10px] uppercase tracking-wide text-slate-400 font-bold">Published</div>
+                <div className="text-2xl font-black text-slate-900 mt-1">{stats.publishedApps ?? appsList.filter(a => a.status === 'published').length}</div>
+              </div>
             </div>
+            <button onClick={() => switchTab('apps')} className="w-full py-3 rounded-2xl bg-emerald-600 text-white font-bold text-sm cursor-pointer">
+              Manage Apps →
+            </button>
           </div>
         )}
 
         {activeTab === 'apps' && (
           <div className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="text-xl font-black">Apps ({appsList.length})</h2>
-              <button onClick={handleOpenCreateApp} className="flex items-center gap-1.5 px-4 py-2 bg-emerald-600 text-white font-bold rounded-xl text-sm cursor-pointer"><Plus className="w-4 h-4" /> Add App</button>
+              <h2 className="text-xl font-black text-slate-900">Apps ({appsList.length})</h2>
+              <button onClick={handleOpenCreateApp} className="flex items-center gap-1.5 px-4 py-2.5 bg-emerald-600 text-white font-bold rounded-xl text-sm cursor-pointer">
+                <Plus className="w-4 h-4" /> Add App
+              </button>
             </div>
-            <input value={appSearch} onChange={(e) => setAppSearch(e.target.value)} placeholder="Search apps..." className="w-full max-w-xs p-2 rounded-xl border border-slate-200 text-sm" />
-            <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
-              <table className="w-full text-sm">
-                <thead className="bg-slate-50 text-left text-xs font-bold text-slate-500"><tr>
-                  <th className="p-3">App</th><th className="p-3">Downloads</th><th className="p-3">Status</th><th className="p-3">Actions</th>
-                </tr></thead>
-                <tbody>
-                  {filteredApps.map((app) => (
-                    <tr key={app.id} className="border-t border-slate-100">
-                      <td className="p-3">
-                        <div className="font-bold text-slate-800">{app.title}</div>
-                        <div className="text-xs text-slate-400">{app.version} · {app.developer}</div>
-                      </td>
-                      <td className="p-3 font-mono">{(app.downloads || 0).toLocaleString()}</td>
-                      <td className="p-3"><span className={`text-xs font-bold px-2 py-0.5 rounded-full ${app.status === 'published' ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-500'}`}>{app.status}</span></td>
-                      <td className="p-3 flex gap-1">
-                        <button onClick={() => { setIsCreatingApp(false); setEditingApp({ ...app }); }} className="p-1.5 text-slate-600 hover:bg-slate-100 rounded-lg cursor-pointer"><Edit2 className="w-4 h-4" /></button>
-                        <button onClick={() => setDeleteTarget({ type: 'app', id: app.id, title: app.title })} className="p-1.5 text-rose-600 hover:bg-rose-50 rounded-lg cursor-pointer"><Trash2 className="w-4 h-4" /></button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+            <input
+              value={appSearch}
+              onChange={(e) => setAppSearch(e.target.value)}
+              placeholder="Search apps..."
+              className="w-full p-3 rounded-xl border border-slate-200 text-sm bg-white"
+            />
+            <div className="space-y-2">
+              {filteredApps.length === 0 && (
+                <div className="p-8 text-center text-slate-400 text-sm bg-white rounded-2xl border border-slate-200">
+                  No apps yet. Tap <strong>Add App</strong> or use Telegram bot.
+                </div>
+              )}
+              {filteredApps.map((app) => (
+                <div key={app.id} className="p-4 rounded-2xl bg-white border border-slate-200 shadow-sm">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0 flex-1">
+                      <div className="font-bold text-slate-900 truncate">{app.title}</div>
+                      <div className="text-xs text-slate-400 mt-0.5">{app.version} · {app.developer}</div>
+                      <div className="flex flex-wrap gap-2 mt-2">
+                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">
+                          {(app.downloads || 0).toLocaleString()} dl
+                        </span>
+                        <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${app.status === 'published' ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-500'}`}>
+                          {app.status}
+                        </span>
+                        {app.isMod && <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-700">MOD</span>}
+                      </div>
+                    </div>
+                    <div className="flex gap-1 shrink-0">
+                      <button
+                        onClick={() => { setIsCreatingApp(false); setEditingApp({ ...app }); }}
+                        className="p-2.5 text-slate-600 hover:bg-slate-100 rounded-xl cursor-pointer"
+                      >
+                        <Edit2 className="w-4 h-4" />
+                      </button>
+                      <button
+                        onClick={() => setDeleteTarget({ type: 'app', id: app.id, title: app.title })}
+                        className="p-2.5 text-rose-600 hover:bg-rose-50 rounded-xl cursor-pointer"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              ))}
             </div>
           </div>
         )}
 
         {activeTab === 'telegram-bot' && (
-          <div className="space-y-4 max-w-lg">
-            <h2 className="text-xl font-black">Telegram Bot</h2>
-            <div className={`p-3 rounded-xl text-sm font-bold ${botStatus?.active ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-500'}`}>
+          <div className="space-y-4">
+            <h2 className="text-xl font-black text-slate-900">Telegram Bot</h2>
+            <div className={`p-4 rounded-2xl text-sm font-bold ${botStatus?.active ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-slate-100 text-slate-500 border border-slate-200'}`}>
               {botStatus?.active ? `Connected: @${botStatus.username}` : (botStatus?.message || 'Not connected')}
             </div>
-            <label className="block text-sm font-bold">Bot Token</label>
-            <input value={telegramTokenInput} onChange={(e) => setTelegramTokenInput(e.target.value)} className="w-full p-2 rounded-xl border border-slate-200 font-mono text-xs" placeholder="123456:ABC..." />
-            <div className="flex gap-2">
-              <button
-                disabled={botLoading}
-                onClick={async () => {
-                  if (!siteSettings) return;
-                  setBotLoading(true);
-                  try {
-                    await adminUpdateSettings({ ...siteSettings, telegramBotToken: telegramTokenInput.trim() });
-                    await adminRestartTelegramBot();
-                    const s = await adminGetTelegramBotStatus();
-                    setBotStatus(s);
-                    showToast(s.active ? 'Bot connected!' : 'Could not connect', s.active ? 'success' : 'error');
-                  } catch (err: any) {
-                    showToast(err.message || 'Error', 'error');
-                  } finally {
-                    setBotLoading(false);
-                  }
-                }}
-                className="px-4 py-2 bg-emerald-600 text-white font-bold rounded-xl text-sm cursor-pointer"
-              >
-                {botLoading ? '...' : 'Save & Connect'}
-              </button>
+            <div>
+              <label className="block text-sm font-bold text-slate-700 mb-1">Bot Token</label>
+              <input
+                value={telegramTokenInput}
+                onChange={(e) => setTelegramTokenInput(e.target.value)}
+                className="w-full p-3 rounded-xl border border-slate-200 font-mono text-xs bg-white"
+                placeholder="123456:ABC..."
+              />
             </div>
-            <p className="text-xs text-slate-500">Bot: ≤20MB files save on server. Larger APKs need MediaFire/GoFile direct link.</p>
+            <button
+              disabled={botLoading}
+              onClick={async () => {
+                if (!siteSettings) return;
+                setBotLoading(true);
+                try {
+                  await adminUpdateSettings({ ...siteSettings, telegramBotToken: telegramTokenInput.trim() });
+                  await adminRestartTelegramBot();
+                  const s = await adminGetTelegramBotStatus();
+                  setBotStatus(s);
+                  showToast(s.active ? 'Bot connected!' : 'Could not connect', s.active ? 'success' : 'error');
+                } catch (err: any) {
+                  showToast(err.message || 'Error', 'error');
+                } finally {
+                  setBotLoading(false);
+                }
+              }}
+              className="w-full py-3 bg-emerald-600 text-white font-bold rounded-xl text-sm cursor-pointer"
+            >
+              {botLoading ? 'Connecting...' : 'Save & Connect'}
+            </button>
+            <p className="text-xs text-slate-500 leading-relaxed">
+              ≤20MB files save on server. Larger APKs: paste MediaFire / GoFile direct link when bot asks.
+            </p>
           </div>
         )}
 
         {activeTab === 'settings' && siteSettings && (
-          <div className="space-y-4 max-w-lg">
-            <h2 className="text-xl font-black">Settings</h2>
-            <label className="block text-sm font-bold">Site Name</label>
-            <input value={siteSettings.siteName || ''} onChange={(e) => setSiteSettings({ ...siteSettings, siteName: e.target.value })} className="w-full p-2 rounded-xl border border-slate-200" />
+          <div className="space-y-4">
+            <h2 className="text-xl font-black text-slate-900">Settings</h2>
+            <div>
+              <label className="block text-sm font-bold text-slate-700 mb-1">Site Name</label>
+              <input
+                value={siteSettings.siteName || ''}
+                onChange={(e) => setSiteSettings({ ...siteSettings, siteName: e.target.value })}
+                className="w-full p-3 rounded-xl border border-slate-200 bg-white"
+              />
+            </div>
             <button
               onClick={async () => {
                 try {
@@ -331,7 +426,7 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigateHome, onSelectAp
                   showToast(err.message || 'Error', 'error');
                 }
               }}
-              className="px-4 py-2 bg-emerald-600 text-white font-bold rounded-xl text-sm cursor-pointer"
+              className="w-full py-3 bg-emerald-600 text-white font-bold rounded-xl text-sm cursor-pointer"
             >
               Save Settings
             </button>
@@ -339,160 +434,276 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigateHome, onSelectAp
         )}
       </main>
 
+      <nav className="sm:hidden fixed bottom-0 left-0 right-0 z-40 bg-white border-t border-slate-200 flex">
+        {navItems.map(({ id, label, Icon }) => (
+          <button
+            key={id}
+            onClick={() => switchTab(id)}
+            className={`flex-1 flex flex-col items-center gap-0.5 py-2.5 cursor-pointer ${
+              activeTab === id ? 'text-emerald-600' : 'text-slate-400'
+            }`}
+          >
+            <Icon className="w-5 h-5" />
+            <span className="text-[10px] font-bold">{label}</span>
+          </button>
+        ))}
+      </nav>
+
       {editingApp && (
-        <div className="fixed inset-0 z-50 bg-black/40 flex items-start justify-center p-4 overflow-y-auto">
-          <form onSubmit={handleSaveApp} className="w-full max-w-2xl bg-white rounded-3xl p-6 my-8 space-y-4 shadow-2xl">
-            <div className="flex justify-between items-center">
-              <h3 className="text-lg font-black">{isCreatingApp ? 'Add New App' : 'Edit App'}</h3>
-              <button type="button" onClick={() => { setEditingApp(null); setIsCreatingApp(false); }} className="text-slate-400 cursor-pointer">✕</button>
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-end sm:items-start justify-center sm:p-4 overflow-y-auto">
+          <form onSubmit={handleSaveApp} className="w-full max-w-2xl bg-white rounded-t-3xl sm:rounded-3xl p-5 sm:p-6 my-0 sm:my-8 space-y-4 shadow-2xl max-h-[92vh] overflow-y-auto">
+            <div className="flex justify-between items-center sticky top-0 bg-white pb-2 z-10">
+              <h3 className="text-lg font-black text-slate-900">{isCreatingApp ? 'Add New App' : 'Edit App'}</h3>
+              <button type="button" onClick={() => { setEditingApp(null); setIsCreatingApp(false); }} className="p-2 text-slate-400 hover:bg-slate-100 rounded-xl cursor-pointer text-xl leading-none">✕</button>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block font-bold text-sm mb-1">Title *</label>
-                <input required value={editingApp.title || ''} onChange={(e) => setEditingApp({ ...editingApp, title: e.target.value })} className="w-full p-2 rounded-xl border border-slate-200" />
+                <label className="block font-bold text-sm mb-1 text-slate-700">Title *</label>
+                <input required value={editingApp.title || ''} onChange={(e) => setEditingApp({ ...editingApp, title: e.target.value })} className="w-full p-3 rounded-xl border border-slate-200 text-sm" />
               </div>
               <div>
-                <label className="block font-bold text-sm mb-1">Developer *</label>
-                <input required value={editingApp.developer || ''} onChange={(e) => setEditingApp({ ...editingApp, developer: e.target.value })} className="w-full p-2 rounded-xl border border-slate-200" />
+                <label className="block font-bold text-sm mb-1 text-slate-700">Developer *</label>
+                <input required value={editingApp.developer || ''} onChange={(e) => setEditingApp({ ...editingApp, developer: e.target.value })} className="w-full p-3 rounded-xl border border-slate-200 text-sm" />
               </div>
               <div>
-                <label className="block font-bold text-sm mb-1">Version</label>
-                <input value={editingApp.version || ''} onChange={(e) => setEditingApp({ ...editingApp, version: e.target.value })} className="w-full p-2 rounded-xl border border-slate-200" />
+                <label className="block font-bold text-sm mb-1 text-slate-700">Version</label>
+                <input value={editingApp.version || ''} onChange={(e) => setEditingApp({ ...editingApp, version: e.target.value })} className="w-full p-3 rounded-xl border border-slate-200 text-sm" />
               </div>
               <div>
-                <label className="block font-bold text-sm mb-1">Category</label>
-                <select value={editingApp.category || ''} onChange={(e) => setEditingApp({ ...editingApp, category: e.target.value })} className="w-full p-2 rounded-xl border border-slate-200">
+                <label className="block font-bold text-sm mb-1 text-slate-700">Size</label>
+                <input value={editingApp.size || ''} onChange={(e) => setEditingApp({ ...editingApp, size: e.target.value })} className="w-full p-3 rounded-xl border border-slate-200 text-sm" placeholder="e.g. 85 MB" />
+              </div>
+              <div>
+                <label className="block font-bold text-sm mb-1 text-slate-700">Category</label>
+                <select value={editingApp.category || ''} onChange={(e) => setEditingApp({ ...editingApp, category: e.target.value })} className="w-full p-3 rounded-xl border border-slate-200 text-sm bg-white">
                   {categoriesList.map((c) => <option key={c.id} value={c.name}>{c.name}</option>)}
                   {categoriesList.length === 0 && <option value="Arcade">Arcade</option>}
                 </select>
               </div>
               <div>
-                <label className="block font-bold text-sm mb-1">Size</label>
-                <input value={editingApp.size || ''} onChange={(e) => setEditingApp({ ...editingApp, size: e.target.value })} className="w-full p-2 rounded-xl border border-slate-200" />
-              </div>
-              <div>
-                <label className="block font-bold text-sm mb-1">Min Android</label>
-                <input value={editingApp.minAndroid || ''} onChange={(e) => setEditingApp({ ...editingApp, minAndroid: e.target.value })} className="w-full p-2 rounded-xl border border-slate-200" />
+                <label className="block font-bold text-sm mb-1 text-slate-700">Min Android</label>
+                <input value={editingApp.minAndroid || ''} onChange={(e) => setEditingApp({ ...editingApp, minAndroid: e.target.value })} className="w-full p-3 rounded-xl border border-slate-200 text-sm" />
               </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 p-3 rounded-2xl bg-emerald-50 border border-emerald-200">
-              <div>
-                <label className="block font-bold text-sm mb-1">Downloads Count</label>
-                <input type="number" min={0} value={editingApp.downloads ?? 0} onChange={(e) => setEditingApp({ ...editingApp, downloads: Math.max(0, parseInt(e.target.value, 10) || 0) })} className="w-full p-2 rounded-xl border border-slate-200 font-mono bg-white" placeholder="e.g. 15000" />
-                <p className="text-[10px] text-slate-500 mt-1">Website pe dikhne wala number</p>
-                <div className="flex flex-wrap gap-1 mt-1.5">
-                  {[1000, 5000, 10000, 50000, 100000, 500000, 1000000].map((n) => (
-                    <button key={n} type="button" onClick={() => setEditingApp({ ...editingApp, downloads: n })} className="px-1.5 py-0.5 text-[10px] font-bold rounded-md bg-white border border-emerald-200 text-emerald-700 cursor-pointer">
-                      {n >= 1000000 ? `${n / 1000000}M` : `${n / 1000}K`}
-                    </button>
-                  ))}
+            <div className="p-4 rounded-2xl bg-emerald-50 border border-emerald-200 space-y-3">
+              <div className="text-xs font-extrabold text-emerald-800 uppercase tracking-wide">Manual Stats (website pe dikhega)</div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block font-bold text-sm mb-1 text-slate-700">Downloads Count</label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={editingApp.downloads ?? 0}
+                    onChange={(e) => setEditingApp({ ...editingApp, downloads: Math.max(0, parseInt(e.target.value, 10) || 0) })}
+                    className="w-full p-3 rounded-xl border border-slate-200 font-mono text-sm bg-white"
+                  />
+                  <div className="flex flex-wrap gap-1 mt-2">
+                    {[1000, 5000, 10000, 50000, 100000, 500000, 1000000].map((n) => (
+                      <button
+                        key={n}
+                        type="button"
+                        onClick={() => setEditingApp({ ...editingApp, downloads: n })}
+                        className="px-2 py-1 text-[10px] font-bold rounded-lg bg-white border border-emerald-200 text-emerald-700 cursor-pointer"
+                      >
+                        {n >= 1000000 ? '1M' : n >= 1000 ? `${n / 1000}K` : n}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div>
+                  <label className="block font-bold text-sm mb-1 text-slate-700">Views</label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={editingApp.views ?? 0}
+                    onChange={(e) => setEditingApp({ ...editingApp, views: Math.max(0, parseInt(e.target.value, 10) || 0) })}
+                    className="w-full p-3 rounded-xl border border-slate-200 font-mono text-sm bg-white"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-sm mb-1 text-slate-700">Rating (0–5)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={5}
+                    step={0.1}
+                    value={editingApp.rating ?? 4.5}
+                    onChange={(e) => setEditingApp({ ...editingApp, rating: Math.min(5, Math.max(0, parseFloat(e.target.value) || 0)) })}
+                    className="w-full p-3 rounded-xl border border-slate-200 font-mono text-sm bg-white"
+                  />
                 </div>
               </div>
-              <div>
-                <label className="block font-bold text-sm mb-1">Views</label>
-                <input type="number" min={0} value={editingApp.views ?? 0} onChange={(e) => setEditingApp({ ...editingApp, views: Math.max(0, parseInt(e.target.value, 10) || 0) })} className="w-full p-2 rounded-xl border border-slate-200 font-mono bg-white" />
-              </div>
-              <div>
-                <label className="block font-bold text-sm mb-1">Rating (0-5)</label>
-                <input type="number" min={0} max={5} step={0.1} value={editingApp.rating ?? 4.5} onChange={(e) => setEditingApp({ ...editingApp, rating: Math.min(5, Math.max(0, parseFloat(e.target.value) || 0)) })} className="w-full p-2 rounded-xl border border-slate-200 font-mono bg-white" />
-              </div>
             </div>
 
             <div>
-              <label className="block font-bold text-sm mb-1">Icon URL</label>
-              <input value={editingApp.icon || ''} onChange={(e) => setEditingApp({ ...editingApp, icon: e.target.value })} className="w-full p-2 rounded-xl border border-slate-200 text-xs" placeholder="https://..." />
+              <label className="block font-bold text-sm mb-1 text-slate-700">Icon URL</label>
+              <input value={editingApp.icon || ''} onChange={(e) => setEditingApp({ ...editingApp, icon: e.target.value })} className="w-full p-3 rounded-xl border border-slate-200 text-sm" placeholder="https://..." />
             </div>
             <div>
-              <label className="block font-bold text-sm mb-1">Banner URL</label>
-              <input value={editingApp.banner || ''} onChange={(e) => setEditingApp({ ...editingApp, banner: e.target.value })} className="w-full p-2 rounded-xl border border-slate-200 text-xs" placeholder="https://..." />
+              <label className="block font-bold text-sm mb-1 text-slate-700">Banner URL</label>
+              <input value={editingApp.banner || ''} onChange={(e) => setEditingApp({ ...editingApp, banner: e.target.value })} className="w-full p-3 rounded-xl border border-slate-200 text-sm" placeholder="https://..." />
+            </div>
+            <div>
+              <label className="block font-bold text-sm mb-1 text-slate-700">MOD Features</label>
+              <input value={editingApp.modFeatures || ''} onChange={(e) => setEditingApp({ ...editingApp, modFeatures: e.target.value })} className="w-full p-3 rounded-xl border border-slate-200 text-sm" placeholder="Unlimited coins, God mode..." />
             </div>
 
-            <div className="space-y-2 p-3 rounded-2xl bg-slate-50 border border-slate-200">
+            <div className="flex flex-wrap gap-3">
+              <label className="flex items-center gap-2 text-sm cursor-pointer">
+                <input type="checkbox" checked={!!editingApp.isMod} onChange={(e) => setEditingApp({ ...editingApp, isMod: e.target.checked })} className="rounded text-emerald-600" />
+                Is MOD
+              </label>
+              <label className="flex items-center gap-2 text-sm cursor-pointer">
+                <input type="checkbox" checked={!!editingApp.isEditorChoice} onChange={(e) => setEditingApp({ ...editingApp, isEditorChoice: e.target.checked })} className="rounded text-emerald-600" />
+                Editor Choice
+              </label>
+              <label className="flex items-center gap-2 text-sm cursor-pointer">
+                <input type="checkbox" checked={editingApp.status === 'published'} onChange={(e) => setEditingApp({ ...editingApp, status: e.target.checked ? 'published' : 'draft' })} className="rounded text-emerald-600" />
+                Published
+              </label>
+            </div>
+
+            <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-2">
               <div className="flex items-center justify-between">
-                <label className="font-bold text-sm">Screenshots (optional)</label>
-                <button type="button" onClick={() => setEditingApp({ ...editingApp, screenshots: [...(editingApp.screenshots || []), ''] })} className="text-xs font-bold text-emerald-600 cursor-pointer">+ Add URL</button>
+                <label className="font-bold text-sm text-slate-700">Screenshots (optional)</label>
+                <button
+                  type="button"
+                  onClick={() => setEditingApp({ ...editingApp, screenshots: [...(editingApp.screenshots || []), ''] })}
+                  className="text-xs font-bold text-emerald-600 cursor-pointer"
+                >
+                  + Add URL
+                </button>
               </div>
-              <p className="text-[10px] text-slate-500">Khali chhodo = website pe koi screenshot nahi. Sirf real image URL add karo.</p>
+              <p className="text-[10px] text-slate-500">Khali chhodo → website pe gallery nahi dikhegi</p>
               {(editingApp.screenshots || []).map((url, idx) => (
                 <div key={idx} className="flex gap-2">
-                  <input type="url" value={url} onChange={(e) => { const list = [...(editingApp.screenshots || [])]; list[idx] = e.target.value; setEditingApp({ ...editingApp, screenshots: list }); }} placeholder="https://... image" className="flex-1 p-2 rounded-xl border border-slate-200 text-xs" />
-                  <button type="button" onClick={() => setEditingApp({ ...editingApp, screenshots: (editingApp.screenshots || []).filter((_, i) => i !== idx) })} className="px-2 text-xs font-bold text-rose-600 cursor-pointer">Remove</button>
+                  <input
+                    type="url"
+                    value={url}
+                    onChange={(e) => {
+                      const list = [...(editingApp.screenshots || [])];
+                      list[idx] = e.target.value;
+                      setEditingApp({ ...editingApp, screenshots: list });
+                    }}
+                    placeholder="https://... image URL"
+                    className="flex-1 p-2 rounded-xl border border-slate-200 text-xs bg-white"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setEditingApp({ ...editingApp, screenshots: (editingApp.screenshots || []).filter((_, i) => i !== idx) })}
+                    className="px-3 text-xs font-bold text-rose-600 cursor-pointer"
+                  >
+                    ✕
+                  </button>
                 </div>
               ))}
-              {(editingApp.screenshots || []).length === 0 && <p className="text-xs text-slate-400 italic">No screenshots — gallery hidden</p>}
+              {(editingApp.screenshots || []).length === 0 && (
+                <p className="text-xs text-slate-400 italic">No screenshots — gallery hidden on site</p>
+              )}
             </div>
 
             <div>
-              <label className="block font-bold text-sm mb-1">Short Description</label>
-              <textarea rows={2} value={editingApp.shortDescription || ''} onChange={(e) => setEditingApp({ ...editingApp, shortDescription: e.target.value })} className="w-full p-2 rounded-xl border border-slate-200" />
+              <label className="block font-bold text-sm mb-1 text-slate-700">Short Description</label>
+              <textarea rows={2} value={editingApp.shortDescription || ''} onChange={(e) => setEditingApp({ ...editingApp, shortDescription: e.target.value })} className="w-full p-3 rounded-xl border border-slate-200 text-sm" />
             </div>
             <div>
-              <label className="block font-bold text-sm mb-1">Full Description</label>
-              <textarea rows={4} value={editingApp.description || ''} onChange={(e) => setEditingApp({ ...editingApp, description: e.target.value })} className="w-full p-2 rounded-xl border border-slate-200" />
-            </div>
-            <div>
-              <label className="block font-bold text-sm mb-1">MOD Features</label>
-              <input value={editingApp.modFeatures || ''} onChange={(e) => setEditingApp({ ...editingApp, modFeatures: e.target.value })} className="w-full p-2 rounded-xl border border-slate-200" placeholder="Unlimited money, God mode..." />
-            </div>
-
-            <div className="flex flex-wrap gap-4 text-sm">
-              <label className="flex items-center gap-1.5 cursor-pointer"><input type="checkbox" checked={!!editingApp.isMod} onChange={(e) => setEditingApp({ ...editingApp, isMod: e.target.checked })} /> Is MOD</label>
-              <label className="flex items-center gap-1.5 cursor-pointer"><input type="checkbox" checked={!!editingApp.isEditorChoice} onChange={(e) => setEditingApp({ ...editingApp, isEditorChoice: e.target.checked })} /> Editor Choice</label>
-              <label className="flex items-center gap-1.5 cursor-pointer"><input type="checkbox" checked={editingApp.status === 'published'} onChange={(e) => setEditingApp({ ...editingApp, status: e.target.checked ? 'published' : 'draft' })} /> Published</label>
+              <label className="block font-bold text-sm mb-1 text-slate-700">Full Description</label>
+              <textarea rows={3} value={editingApp.description || ''} onChange={(e) => setEditingApp({ ...editingApp, description: e.target.value })} className="w-full p-3 rounded-xl border border-slate-200 text-sm" />
             </div>
 
             <div className="space-y-2">
-              <label className="font-bold text-sm">Download Links</label>
+              <div className="flex items-center justify-between">
+                <label className="font-bold text-sm text-slate-700">Download Links</label>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const links = editingApp.downloadLinks || [];
+                    setEditingApp({
+                      ...editingApp,
+                      downloadLinks: [...links, {
+                        id: `dl_${Date.now()}`, title: `DOWNLOAD APK Server ${links.length + 1}`,
+                        version: editingApp.version || 'v1.0.0', type: editingApp.isMod ? 'Mod' : 'Official',
+                        tag: 'FASTEST', size: editingApp.size || '50 MB', url: '',
+                      }],
+                    });
+                  }}
+                  className="text-xs font-bold text-emerald-600 cursor-pointer"
+                >
+                  + Add Link
+                </button>
+              </div>
               {(editingApp.downloadLinks || []).map((link, idx) => (
-                <div key={link.id || idx} className="p-3 rounded-xl border border-slate-200 space-y-2">
-                  <input value={link.title} onChange={(e) => { const links = [...(editingApp.downloadLinks || [])]; links[idx] = { ...links[idx], title: e.target.value }; setEditingApp({ ...editingApp, downloadLinks: links }); }} className="w-full p-2 rounded-lg border border-slate-200 text-xs" placeholder="Link title" />
-                  <input value={link.url} onChange={(e) => { const links = [...(editingApp.downloadLinks || [])]; links[idx] = { ...links[idx], url: e.target.value }; setEditingApp({ ...editingApp, downloadLinks: links }); }} className="w-full p-2 rounded-lg border border-slate-200 text-xs font-mono" placeholder="https://... or /uploads/..." />
+                <div key={link.id || idx} className="p-3 rounded-xl border border-slate-200 bg-slate-50 space-y-2">
+                  <input
+                    value={link.title}
+                    onChange={(e) => {
+                      const links = [...(editingApp.downloadLinks || [])];
+                      links[idx] = { ...links[idx], title: e.target.value };
+                      setEditingApp({ ...editingApp, downloadLinks: links });
+                    }}
+                    placeholder="Link title"
+                    className="w-full p-2 rounded-lg border border-slate-200 text-xs bg-white"
+                  />
+                  <input
+                    value={link.url}
+                    onChange={(e) => {
+                      const links = [...(editingApp.downloadLinks || [])];
+                      links[idx] = { ...links[idx], url: e.target.value };
+                      setEditingApp({ ...editingApp, downloadLinks: links });
+                    }}
+                    placeholder="https://... or /uploads/..."
+                    className="w-full p-2 rounded-lg border border-slate-200 text-xs bg-white font-mono"
+                  />
                   <div className="flex gap-2 items-center">
                     <label className="text-xs font-bold text-emerald-600 cursor-pointer">
-                      Upload APK
-                      <input type="file" accept=".apk,.xapk,.apks" className="hidden" onChange={(e) => handleUploadApkFile(e, idx)} />
+                      {uploadingApkIndex === idx ? 'Uploading...' : 'Upload APK'}
+                      <input type="file" accept=".apk,.xapk,.apks" className="hidden" onChange={(e) => handleUploadApkFile(e, idx)} disabled={uploadingApkIndex !== null} />
                     </label>
-                    {uploadingApkIndex === idx && <Loader2 className="w-4 h-4 animate-spin text-emerald-600" />}
+                    <button
+                      type="button"
+                      onClick={() => setEditingApp({ ...editingApp, downloadLinks: (editingApp.downloadLinks || []).filter((_, i) => i !== idx) })}
+                      className="text-xs font-bold text-rose-600 cursor-pointer ml-auto"
+                    >
+                      Remove
+                    </button>
                   </div>
                 </div>
               ))}
-              {apkUploadStatus && <p className="text-xs text-emerald-600">{apkUploadStatus}</p>}
-              <button type="button" onClick={() => {
-                const links = editingApp.downloadLinks || [];
-                setEditingApp({
-                  ...editingApp,
-                  downloadLinks: [...links, { id: `dl_${Date.now()}`, title: `DOWNLOAD APK Server ${links.length + 1}`, version: editingApp.version || 'v1.0.0', type: editingApp.isMod ? 'Mod' : 'Official', tag: 'FASTEST', size: editingApp.size || '50 MB', url: '' }],
-                });
-              }} className="text-xs font-bold text-emerald-600 cursor-pointer">+ Add download link</button>
+              {apkUploadStatus && <p className="text-xs text-emerald-600 font-bold">{apkUploadStatus}</p>}
             </div>
 
-            <div className="flex gap-2 pt-2">
-              <button type="submit" disabled={appModalLoading} className="flex-1 py-3 bg-emerald-600 text-white font-bold rounded-xl cursor-pointer flex items-center justify-center gap-2">
-                {appModalLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
-                {isCreatingApp ? 'Create App' : 'Save Changes'}
+            <div className="flex gap-2 pt-2 sticky bottom-0 bg-white pb-2">
+              <button type="button" onClick={() => { setEditingApp(null); setIsCreatingApp(false); }} className="flex-1 py-3 rounded-xl border border-slate-200 font-bold text-sm cursor-pointer">
+                Cancel
               </button>
-              <button type="button" onClick={() => { setEditingApp(null); setIsCreatingApp(false); }} className="px-4 py-3 border border-slate-200 rounded-xl font-bold text-sm cursor-pointer">Cancel</button>
+              <button type="submit" disabled={appModalLoading} className="flex-1 py-3 rounded-xl bg-emerald-600 text-white font-bold text-sm cursor-pointer flex items-center justify-center gap-2">
+                {appModalLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
+                {appModalLoading ? 'Saving...' : 'Save App'}
+              </button>
             </div>
           </form>
         </div>
       )}
 
       {deleteTarget && (
-        <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl p-6 max-w-sm w-full space-y-4">
-            <p className="font-bold">Delete "{deleteTarget.title}"?</p>
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl p-6 max-w-sm w-full space-y-4 shadow-2xl">
+            <h3 className="text-lg font-black text-slate-900">Delete app?</h3>
+            <p className="text-sm text-slate-600">"{deleteTarget.title}" permanently delete ho jayega.</p>
             <div className="flex gap-2">
-              <button onClick={executeDelete} disabled={deleteLoading} className="flex-1 py-2 bg-rose-600 text-white font-bold rounded-xl cursor-pointer">{deleteLoading ? '...' : 'Delete'}</button>
-              <button onClick={() => setDeleteTarget(null)} className="flex-1 py-2 border border-slate-200 rounded-xl font-bold cursor-pointer">Cancel</button>
+              <button onClick={() => setDeleteTarget(null)} className="flex-1 py-3 rounded-xl border border-slate-200 font-bold text-sm cursor-pointer">Cancel</button>
+              <button onClick={executeDelete} disabled={deleteLoading} className="flex-1 py-3 rounded-xl bg-rose-600 text-white font-bold text-sm cursor-pointer">
+                {deleteLoading ? '...' : 'Delete'}
+              </button>
             </div>
           </div>
         </div>
       )}
 
       {toast && (
-        <div className={`fixed bottom-6 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full text-sm font-bold shadow-lg ${toast.type === 'error' ? 'bg-rose-600 text-white' : 'bg-slate-900 text-white'}`}>
+        <div className={`fixed bottom-20 sm:bottom-6 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-full text-sm font-bold shadow-lg ${toast.type === 'error' ? 'bg-rose-600 text-white' : 'bg-slate-900 text-white'}`}>
           {toast.message}
         </div>
       )}
