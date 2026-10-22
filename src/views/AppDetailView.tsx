@@ -95,16 +95,6 @@ export const AppDetailView: React.FC<AppDetailViewProps> = ({ slug, onNavigate, 
   const shots = (app.screenshots || []).filter((s) => s && String(s).trim());
   const links = app.downloadLinks || [];
 
-  const openDownload = (link?: DownloadLink) => {
-    const target = link || links[0];
-    if (target) {
-      setSelectedDownloadLink(target);
-    } else {
-      showToast('No download link available');
-      downloadSectionRef.current?.scrollIntoView({ behavior: 'smooth' });
-    }
-  };
-
   return (
     <div className="space-y-6 pb-12">
       <nav className="flex items-center gap-1.5 text-xs text-slate-500 overflow-x-auto py-1">
@@ -174,7 +164,7 @@ export const AppDetailView: React.FC<AppDetailViewProps> = ({ slug, onNavigate, 
           <div className="mt-5">
             <button
               type="button"
-              onClick={() => openDownload()}
+              onClick={() => downloadSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
               className="w-full py-3.5 rounded-2xl bg-emerald-600 hover:bg-emerald-500 text-white font-black text-base shadow-lg flex items-center justify-center gap-2 cursor-pointer"
             >
               <Download className="w-5 h-5" />
@@ -264,7 +254,7 @@ export const AppDetailView: React.FC<AppDetailViewProps> = ({ slug, onNavigate, 
           <button
             key={link.id}
             type="button"
-            onClick={() => openDownload(link)}
+            onClick={() => setSelectedDownloadLink(link)}
             className="w-full flex items-center justify-between p-4 rounded-2xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-left cursor-pointer"
           >
             <div>
