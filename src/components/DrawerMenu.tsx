@@ -1,5 +1,5 @@
 import React from 'react';
-import { X, Home, Grid, Gamepad2, Newspaper, Compass, FolderHeart, ExternalLink, HelpCircle, Shield } from 'lucide-react';
+import { X, Home, Grid, Gamepad2, Newspaper, Compass, FolderHeart, ExternalLink, HelpCircle } from 'lucide-react';
 import { SiteSettings } from '../types.js';
 import { useLanguage } from '../lib/i18n.js';
 import { AshApkLogo } from './AshApkLogo.js';
@@ -103,18 +103,6 @@ export const DrawerMenu: React.FC<DrawerMenuProps> = ({
           >
             <HelpCircle className="w-4 h-4 text-slate-400" />
             <span>{t('installGuideTitle')}</span>
-          </button>
-
-          <button
-            id="drawer-admin-btn"
-            onClick={() => {
-              onNavigate('admin');
-              onClose();
-            }}
-            className="w-full flex items-center gap-3 px-5 py-2.5 text-sm font-semibold text-emerald-600 hover:bg-emerald-50 transition-colors cursor-pointer text-left"
-          >
-            <Shield className="w-4 h-4 text-emerald-600" />
-            <span>{t('navAdmin')}</span>
           </button>
         </div>
 
