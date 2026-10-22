@@ -2,18 +2,15 @@ import React, { useState, useEffect, useRef } from 'react';
 import {
   ChevronRight,
   Download,
-  Share2,
-  RefreshCw,
   Star,
   ShieldCheck,
-  MessageSquare,
   Sparkles,
-  Smartphone,
 } from 'lucide-react';
 import { AppItem, DownloadLink, AppComment, SiteSettings } from '../types.js';
 import { fetchAppDetail, fetchComments, submitComment } from '../lib/api.js';
 import { DownloadModal } from '../components/DownloadModal.js';
 import { ScreenshotLightbox } from '../components/ScreenshotLightbox.js';
+import { AdSlot } from '../components/AdSlot.js';
 import { useLanguage } from '../lib/i18n.js';
 
 interface AppDetailViewProps {
@@ -94,6 +91,7 @@ export const AppDetailView: React.FC<AppDetailViewProps> = ({ slug, onNavigate, 
 
   const shots = (app.screenshots || []).filter((s) => s && String(s).trim());
   const links = app.downloadLinks || [];
+  const adsOn = !!settings?.adsEnabled;
 
   return (
     <div className="space-y-6 pb-12">
@@ -174,6 +172,8 @@ export const AppDetailView: React.FC<AppDetailViewProps> = ({ slug, onNavigate, 
         </div>
       </div>
 
+      {adsOn && <AdSlot html={settings?.adHeaderHtml} label="Header Ad" />}
+
       <section className="rounded-3xl bg-white border border-slate-200 p-5">
         <h3 className="text-sm font-extrabold text-slate-800 uppercase mb-4">{t('specifications')}</h3>
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 text-xs">
@@ -247,6 +247,8 @@ export const AppDetailView: React.FC<AppDetailViewProps> = ({ slug, onNavigate, 
           </div>
         )}
       </section>
+
+      {adsOn && <AdSlot html={settings?.adDownloadHtml || settings?.adInContentHtml} label="Download Ad" />}
 
       <section ref={downloadSectionRef} className="rounded-3xl bg-white border border-slate-200 p-5 space-y-3">
         <h3 className="text-sm font-extrabold text-slate-800">{t('downloadOptions')}</h3>
