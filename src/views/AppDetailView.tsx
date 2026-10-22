@@ -1,1 +1,306 @@
-PLACEHOLDER
+import React, { useState, useEffect, useRef } from 'react';
+import {
+  ChevronRight,
+  Download,
+  Share2,
+  RefreshCw,
+  Star,
+  ShieldCheck,
+  MessageSquare,
+  Sparkles,
+  Smartphone,
+} from 'lucide-react';
+import { AppItem, DownloadLink, AppComment, SiteSettings } from '../types.js';
+import { fetchAppDetail, fetchComments, submitComment } from '../lib/api.js';
+import { DownloadModal } from '../components/DownloadModal.js';
+import { ScreenshotLightbox } from '../components/ScreenshotLightbox.js';
+import { useLanguage } from '../lib/i18n.js';
+
+interface AppDetailViewProps {
+  slug: string;
+  onNavigate: (view: string, param?: string) => void;
+  onSelectApp: (slug: string) => void;
+  settings?: SiteSettings | null;
+}
+
+function formatCount(n: number): string {
+  if (n >= 1000000) return `${(n / 1000000).toFixed(1)}M+`;
+  if (n >= 1000) return `${(n / 1000).toFixed(1)}K+`;
+  return String(n || 0);
+}
+
+export const AppDetailView: React.FC<AppDetailViewProps> = ({ slug, onNavigate, onSelectApp, settings }) => {
+  const { t } = useLanguage();
+  const [app, setApp] = useState<AppItem | null>(null);
+  const [relatedApps, setRelatedApps] = useState<AppItem[]>([]);
+  const [moreFromDev, setMoreFromDev] = useState<AppItem[]>([]);
+  const [comments, setComments] = useState<AppComment[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [activeTab, setActiveTab] = useState<'description' | 'mod' | 'reviews'>('description');
+  const [selectedDownloadLink, setSelectedDownloadLink] = useState<DownloadLink | null>(null);
+  const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
+  const [authorName, setAuthorName] = useState('');
+  const [reviewRating, setReviewRating] = useState(5);
+  const [reviewContent, setReviewContent] = useState('');
+  const [submittingReview, setSubmittingReview] = useState(false);
+  const [reviewSuccess, setReviewSuccess] = useState(false);
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const downloadSectionRef = useRef<HTMLDivElement>(null);
+
+  const showToast = (msg: string) => {
+    setToastMessage(msg);
+    setTimeout(() => setToastMessage((prev) => (prev === msg ? null : prev)), 3000);
+  };
+
+  useEffect(() => {
+    async function loadDetail() {
+      setLoading(true);
+      try {
+        const data = await fetchAppDetail(slug);
+        setApp(data.app);
+        setRelatedApps(data.relatedApps);
+        setMoreFromDev(data.moreFromDev);
+        const commentsData = await fetchComments(data.app.id);
+        setComments(commentsData);
+      } catch (err) {
+        console.error('Failed to load app:', err);
+      } finally {
+        setLoading(false);
+      }
+    }
+    loadDetail();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, [slug]);
+
+  if (loading) {
+    return (
+      <div className="py-24 flex flex-col items-center justify-center text-slate-400">
+        <div className="w-10 h-10 border-3 border-emerald-500 border-t-transparent rounded-full animate-spin" />
+        <p className="mt-3 text-sm font-medium">Loading...</p>
+      </div>
+    );
+  }
+
+  if (!app) {
+    return (
+      <div className="py-20 text-center space-y-4">
+        <h2 className="text-xl font-bold text-slate-800">App Not Found</h2>
+        <button onClick={() => onNavigate('home')} className="px-4 py-2 bg-emerald-600 text-white rounded-xl text-sm font-bold cursor-pointer">
+          Return Home
+        </button>
+      </div>
+    );
+  }
+
+  const shots = (app.screenshots || []).filter((s) => s && String(s).trim());
+
+  return (
+    <div className="space-y-6 pb-12">
+      <nav className="flex items-center gap-1.5 text-xs text-slate-500 overflow-x-auto py-1">
+        <button onClick={() => onNavigate('home')} className="hover:text-emerald-600 cursor-pointer">{t('navHome')}</button>
+        <ChevronRight className="w-3.5 h-3.5" />
+        <span className="text-slate-800 font-bold truncate">{app.title}</span>
+      </nav>
+
+      <div className="relative rounded-3xl bg-white border border-slate-200 overflow-hidden shadow-xs">
+        <div className="relative h-44 sm:h-60 w-full overflow-hidden bg-slate-200">
+          {app.banner ? (
+            <img src={app.banner} alt="" className="w-full h-full object-cover opacity-70" referrerPolicy="no-referrer" />
+          ) : (
+            <div className="w-full h-full bg-gradient-to-br from-emerald-100 to-slate-200" />
+          )}
+          <div className="absolute inset-0 bg-gradient-to-t from-white via-white/40 to-transparent" />
+        </div>
+
+        <div className="relative px-4 sm:px-6 pb-6 -mt-16">
+          <div className="flex flex-col sm:flex-row items-start sm:items-end gap-4">
+            <div className="w-24 h-24 sm:w-28 sm:h-28 rounded-3xl overflow-hidden border-4 border-white shadow-xl bg-slate-100 shrink-0">
+              {app.icon ? (
+                <img src={app.icon} alt={app.title} className="w-full h-full object-cover" referrerPolicy="no-referrer" />
+              ) : (
+                <div className="w-full h-full flex items-center justify-center text-3xl font-black text-emerald-600">{app.title.slice(0, 1)}</div>
+              )}
+            </div>
+            <div className="flex-1 min-w-0">
+              <div className="flex flex-wrap gap-1.5 mb-1.5">
+                {app.isMod && <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-amber-500 text-slate-950">MOD</span>}
+                {app.isEditorChoice && <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-rose-500 text-white">TOP</span>}
+              </div>
+              <h1 className="text-xl sm:text-2xl font-black text-slate-900">{app.title} {app.version}</h1>
+              <p className="text-sm font-semibold text-slate-500">{app.developer}</p>
+            </div>
+          </div>
+
+          {app.modFeatures && (
+            <div className="mt-4 p-3 rounded-2xl bg-amber-50 border border-amber-200 text-xs text-amber-900">
+              <span className="font-extrabold">MOD: {app.modFeatures}</span>
+            </div>
+          )}
+
+          <p className="mt-3 text-sm text-slate-600 line-clamp-3">{app.shortDescription}</p>
+
+          <div className="mt-5 grid grid-cols-4 gap-2 py-3 px-2 rounded-2xl bg-slate-50 border border-slate-200 text-center">
+            <div className="border-r border-slate-200">
+              <span className="block text-[10px] uppercase font-bold text-slate-400">Version</span>
+              <span className="text-sm font-black text-slate-800">{app.version}</span>
+            </div>
+            <div className="border-r border-slate-200">
+              <span className="block text-[10px] uppercase font-bold text-slate-400">Size</span>
+              <span className="text-sm font-black text-slate-800">{app.size}</span>
+            </div>
+            <div className="border-r border-slate-200">
+              <span className="block text-[10px] uppercase font-bold text-slate-400">Downloads</span>
+              <span className="text-sm font-black text-slate-800">{formatCount(app.downloads || 0)}</span>
+            </div>
+            <div>
+              <span className="block text-[10px] uppercase font-bold text-slate-400">Rating</span>
+              <span className="flex items-center justify-center gap-0.5 text-sm font-black text-amber-500">
+                <Star className="w-3.5 h-3.5 fill-amber-400" />{app.rating}
+              </span>
+            </div>
+          </div>
+
+          <div className="mt-5">
+            <button
+              onClick={() => downloadSectionRef.current?.scrollIntoView({ behavior: 'smooth' })}
+              className="w-full py-3.5 rounded-2xl bg-emerald-600 hover:bg-emerald-500 text-white font-black text-base shadow-lg flex items-center justify-center gap-2 cursor-pointer"
+            >
+              <Download className="w-5 h-5" />
+              {t('downloadApk')}
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <section className="rounded-3xl bg-white border border-slate-200 p-5">
+        <h3 className="text-sm font-extrabold text-slate-800 uppercase mb-4">{t('specifications')}</h3>
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 text-xs">
+          <div><span className="text-slate-400 block mb-0.5">VERSION</span><span className="font-bold">{app.version}</span></div>
+          <div><span className="text-slate-400 block mb-0.5">SIZE</span><span className="font-bold">{app.size}</span></div>
+          <div><span className="text-slate-400 block mb-0.5">CATEGORY</span><span className="font-bold text-emerald-600">{app.category}</span></div>
+          <div><span className="text-slate-400 block mb-0.5">DEVELOPER</span><span className="font-bold">{app.developer}</span></div>
+          <div><span className="text-slate-400 block mb-0.5">DOWNLOADS</span><span className="font-bold">{formatCount(app.downloads || 0)}</span></div>
+          <div><span className="text-slate-400 block mb-0.5">UPDATED</span><span className="font-bold">{new Date(app.updatedAt).toLocaleDateString()}</span></div>
+          <div><span className="text-slate-400 block mb-0.5">MIN OS</span><span className="font-bold">{app.minAndroid}</span></div>
+          <div><span className="text-slate-400 block mb-0.5">SECURITY</span><span className="font-bold text-emerald-600 flex items-center gap-1"><ShieldCheck className="w-3.5 h-3.5" />Verified</span></div>
+        </div>
+      </section>
+
+      {shots.length > 0 && (
+        <section className="space-y-3">
+          <h3 className="text-sm font-extrabold text-slate-800 px-1">{t('screenshots')}</h3>
+          <div className="flex gap-3 overflow-x-auto pb-2">
+            {shots.map((src, idx) => (
+              <button key={idx} type="button" onClick={() => setLightboxIndex(idx)} className="shrink-0 w-28 h-48 rounded-2xl overflow-hidden border border-slate-200 cursor-pointer">
+                <img src={src} alt="" className="w-full h-full object-cover" referrerPolicy="no-referrer" />
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
+
+      <section className="rounded-3xl bg-white border border-slate-200 p-5 space-y-3">
+        <div className="flex gap-2">
+          {(['description', 'mod', 'reviews'] as const).map((tab) => (
+            <button key={tab} onClick={() => setActiveTab(tab)} className={`px-3 py-1.5 rounded-full text-xs font-bold cursor-pointer ${activeTab === tab ? 'bg-emerald-600 text-white' : 'bg-slate-100 text-slate-600'}`}>
+              {tab === 'description' ? t('overview') : tab === 'mod' ? t('modFeatures') : t('reviews')}
+            </button>
+          ))}
+        </div>
+        {activeTab === 'description' && <div className="text-sm text-slate-600 whitespace-pre-wrap">{app.description}</div>}
+        {activeTab === 'mod' && <div className="text-sm text-slate-600">{app.modFeatures || 'Official package'}</div>}
+        {activeTab === 'reviews' && (
+          <div className="space-y-3">
+            {comments.length === 0 && <p className="text-sm text-slate-400">{t('noCommentsYet')}</p>}
+            {comments.map((c) => (
+              <div key={c.id} className="p-3 rounded-xl bg-slate-50 border border-slate-100">
+                <div className="flex justify-between text-xs font-bold"><span>{c.authorName}</span><span className="text-amber-500">{c.rating}★</span></div>
+                <p className="text-sm text-slate-600 mt-1">{c.content}</p>
+              </div>
+            ))}
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (!authorName.trim() || !reviewContent.trim()) return;
+                setSubmittingReview(true);
+                try {
+                  const newComm = await submitComment(app.id, authorName, reviewRating, reviewContent);
+                  setComments((prev) => [newComm, ...prev]);
+                  setAuthorName('');
+                  setReviewContent('');
+                  setReviewSuccess(true);
+                } catch {
+                  showToast('Failed to post review');
+                } finally {
+                  setSubmittingReview(false);
+                }
+              }}
+              className="space-y-2 pt-2 border-t border-slate-100"
+            >
+              <input value={authorName} onChange={(e) => setAuthorName(e.target.value)} placeholder={t('yourName')} className="w-full p-2 rounded-xl border border-slate-200 text-sm" />
+              <textarea value={reviewContent} onChange={(e) => setReviewContent(e.target.value)} placeholder={t('yourReviewPlaceholder')} rows={3} className="w-full p-2 rounded-xl border border-slate-200 text-sm" />
+              <button type="submit" disabled={submittingReview} className="px-4 py-2 bg-emerald-600 text-white rounded-xl text-sm font-bold cursor-pointer">{submittingReview ? t('submitting') : t('submitReview')}</button>
+              {reviewSuccess && <p className="text-xs text-emerald-600">{t('reviewSuccess')}</p>}
+            </form>
+          </div>
+        )}
+      </section>
+
+      <section ref={downloadSectionRef} className="rounded-3xl bg-white border border-slate-200 p-5 space-y-3">
+        <h3 className="text-sm font-extrabold text-slate-800">{t('downloadOptions')}</h3>
+        {(app.downloadLinks || []).map((link) => (
+          <button
+            key={link.id}
+            onClick={() => setSelectedDownloadLink(link)}
+            className="w-full flex items-center justify-between p-4 rounded-2xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-left cursor-pointer"
+          >
+            <div>
+              <p className="font-bold text-slate-800 text-sm">{link.title}</p>
+              <p className="text-xs text-slate-500">{link.version} · {link.size} · {link.type}</p>
+            </div>
+            <Download className="w-5 h-5 text-emerald-600" />
+          </button>
+        ))}
+        {(app.downloadLinks || []).length === 0 && <p className="text-sm text-slate-400">No download links configured.</p>}
+      </section>
+
+      {relatedApps.length > 0 && (
+        <section className="space-y-3">
+          <h3 className="text-sm font-extrabold text-slate-800 flex items-center gap-1.5"><Sparkles className="w-4 h-4 text-emerald-500" />{t('relatedApps')}</h3>
+          <div className="flex gap-3 overflow-x-auto pb-2">
+            {relatedApps.map((rel) => (
+              <button key={rel.id} type="button" onClick={() => onSelectApp(rel.slug)} className="w-24 shrink-0 text-center cursor-pointer">
+                {rel.icon ? <img src={rel.icon} alt="" className="w-20 h-20 mx-auto rounded-2xl object-cover" referrerPolicy="no-referrer" /> : <div className="w-20 h-20 mx-auto rounded-2xl bg-slate-100" />}
+                <p className="font-bold text-xs text-slate-800 line-clamp-1 mt-1">{rel.title}</p>
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {selectedDownloadLink && (
+        <DownloadModal
+          app={app}
+          link={selectedDownloadLink}
+          timerSeconds={settings?.downloadTimerSeconds ?? 4}
+          onClose={() => setSelectedDownloadLink(null)}
+        />
+      )}
+
+      {lightboxIndex !== null && (
+        <ScreenshotLightbox
+          images={shots}
+          index={lightboxIndex}
+          onClose={() => setLightboxIndex(null)}
+          onNavigate={setLightboxIndex}
+        />
+      )}
+
+      {toastMessage && (
+        <div className="fixed bottom-20 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full bg-slate-900 text-white text-xs font-bold shadow-lg">
+          {toastMessage}
+        </div>
+      )}
+    </div>
+  );
+};
