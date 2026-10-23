@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { X, Download, ShieldCheck, CheckCircle2, ChevronDown, ChevronUp, Send, AlertTriangle, ExternalLink, HelpCircle } from 'lucide-react';
 import { AppItem, DownloadLink } from '../types.js';
 import { triggerDownload } from '../lib/api.js';
+import { addToDownloadHistory } from '../lib/downloadHistory.js';
 import { useLanguage } from '../lib/i18n.js';
 
 interface DownloadModalProps {
@@ -74,6 +75,20 @@ export const DownloadModal: React.FC<DownloadModalProps> = ({
     setDownloading(true);
     try {
       await triggerDownload(app.slug, selectedLink.id).catch(() => {});
+
+      // Save to local "Your Downloads" history
+      addToDownloadHistory({
+        id: app.id,
+        slug: app.slug,
+        title: app.title,
+        version: selectedLink.version || app.version,
+        icon: app.icon,
+        developer: app.developer,
+        size: selectedLink.size || app.size,
+        rating: app.rating,
+        isMod: app.isMod,
+      });
+
       setDownloadStarted(true);
 
       // Trigger standard browser file download
