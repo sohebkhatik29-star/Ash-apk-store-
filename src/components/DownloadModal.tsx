@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { X, Download, ShieldCheck, CheckCircle2, ChevronDown, ChevronUp, Send, AlertTriangle, ExternalLink, HelpCircle } from 'lucide-react';
+import { X, Download, ShieldCheck, CheckCircle2, ChevronDown, ChevronUp, Send, AlertTriangle, HelpCircle } from 'lucide-react';
 import { AppItem, DownloadLink } from '../types.js';
 import { triggerDownload } from '../lib/api.js';
 import { addToDownloadHistory } from '../lib/downloadHistory.js';
@@ -16,12 +16,10 @@ interface DownloadModalProps {
 function resolveDirectDownloadUrl(app: AppItem, selectedLink: DownloadLink): string {
   const url = (selectedLink.url || '').trim();
 
-  // External direct links
   if ((url.startsWith('http://') || url.startsWith('https://')) && !url.includes('example.com')) {
     return url;
   }
 
-  // Telegram CDN / local uploads / any internal download API path set by bot or admin
   if (
     url.startsWith('/api/download/') ||
     url.startsWith('/uploads/') ||
@@ -31,7 +29,6 @@ function resolveDirectDownloadUrl(app: AppItem, selectedLink: DownloadLink): str
     return url.startsWith('/') ? url : `/${url}`;
   }
 
-  // Fallback to server-side resolver which also handles Telegram + uploads correctly
   return `/api/download/app/${encodeURIComponent(app.slug)}/${encodeURIComponent(selectedLink.id)}`;
 }
 
@@ -51,6 +48,20 @@ export const DownloadModal: React.FC<DownloadModalProps> = ({
 
   const cleanFileName = `${app.slug}-${selectedLink.version.replace(/[^a-z0-9.]/gi, '-')}.apk`.toLowerCase();
   const directDownloadUrl = resolveDirectDownloadUrl(app, selectedLink);
+
+  const saveToHistory = () => {
+    addToDownloadHistory({
+      id: app.id,
+      slug: app.slug,
+      title: app.title,
+      version: selectedLink.version || app.version,
+      icon: app.icon,
+      developer: app.developer,
+      size: selectedLink.size || app.size,
+      rating: app.rating,
+      isMod: app.isMod,
+    });
+  };
 
   useEffect(() => {
     setCountdown(4);
@@ -73,25 +84,12 @@ export const DownloadModal: React.FC<DownloadModalProps> = ({
 
   const handleStartDownload = async () => {
     setDownloading(true);
+    // Always save history first so Downloads tab shows the app
+    saveToHistory();
     try {
       await triggerDownload(app.slug, selectedLink.id).catch(() => {});
-
-      // Save to local "Your Downloads" history
-      addToDownloadHistory({
-        id: app.id,
-        slug: app.slug,
-        title: app.title,
-        version: selectedLink.version || app.version,
-        icon: app.icon,
-        developer: app.developer,
-        size: selectedLink.size || app.size,
-        rating: app.rating,
-        isMod: app.isMod,
-      });
-
       setDownloadStarted(true);
 
-      // Trigger standard browser file download
       const link = document.createElement('a');
       link.href = directDownloadUrl;
       link.setAttribute('download', cleanFileName);
@@ -160,16 +158,13 @@ export const DownloadModal: React.FC<DownloadModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
-      {/* Backdrop */}
       <div
         className="fixed inset-0 bg-black/60 backdrop-blur-xs transition-opacity"
         onClick={onClose}
         aria-hidden="true"
       />
 
-      {/* Modal Dialog */}
       <div className="relative w-full max-w-lg bg-white dark:bg-slate-900 rounded-3xl shadow-2xl overflow-hidden border border-slate-200 dark:border-slate-800 z-10 max-h-[92vh] flex flex-col my-auto animate-in zoom-in-95 duration-150">
-        {/* Header */}
         <div className="p-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between bg-slate-50 dark:bg-slate-900/50">
           <div className="flex items-center gap-2">
             <ShieldCheck className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />
@@ -186,9 +181,7 @@ export const DownloadModal: React.FC<DownloadModalProps> = ({
           </button>
         </div>
 
-        {/* Modal Body */}
         <div className="p-5 overflow-y-auto space-y-5">
-          {/* App summary */}
           <div className="flex items-center gap-3">
             <img
               src={app.icon || 'https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?w=200&auto=format&fit=crop&q=80'}
@@ -212,7 +205,6 @@ export const DownloadModal: React.FC<DownloadModalProps> = ({
             </div>
           </div>
 
-          {/* Download Link status & countdown matching video */}
           <div className="bg-slate-50 dark:bg-slate-800/50 rounded-2xl p-4 border border-slate-200 dark:border-slate-800 text-center">
             <p className="text-xs text-slate-500 dark:text-slate-400 mb-1">
               {language === 'hi' ? 'आप डाउनलोड कर रहे हैं:' : 'You are downloading:'}
@@ -261,6 +253,7 @@ export const DownloadModal: React.FC<DownloadModalProps> = ({
                       download={cleanFileName}
                       target="_blank"
                       rel="noopener noreferrer"
+                      onClick={saveToHistory}
                       className="inline-flex items-center justify-center gap-1.5 w-full py-2 px-3 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold transition-colors cursor-pointer"
                     >
                       <Download className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
@@ -276,7 +269,6 @@ export const DownloadModal: React.FC<DownloadModalProps> = ({
             )}
           </div>
 
-          {/* Android installation safety note from reference video */}
           <div className="p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/20 text-xs text-slate-700 dark:text-slate-300 space-y-1.5">
             <div className="flex items-center gap-1.5 font-bold text-amber-600 dark:text-amber-400">
               <AlertTriangle className="w-4 h-4" />
@@ -287,7 +279,6 @@ export const DownloadModal: React.FC<DownloadModalProps> = ({
             </p>
           </div>
 
-          {/* Telegram Channel CTA matching video */}
           <a
             href={telegramUrl || 'https://t.me/+iRnXrNCaWtwwOTE1'}
             target="_blank"
@@ -298,7 +289,6 @@ export const DownloadModal: React.FC<DownloadModalProps> = ({
             <span>{t('telegramChannel')}</span>
           </a>
 
-          {/* Other available download versions */}
           {app.downloadLinks.length > 1 && (
             <div>
               <h4 className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-2">
@@ -321,7 +311,6 @@ export const DownloadModal: React.FC<DownloadModalProps> = ({
             </div>
           )}
 
-          {/* Download FAQs Accordion */}
           <div>
             <div className="flex items-center gap-1.5 text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-2">
               <HelpCircle className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
