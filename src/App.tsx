@@ -11,6 +11,7 @@ import { ListingView } from './views/ListingView.js';
 import { NewsView } from './views/NewsView.js';
 import { AdminView } from './views/AdminView.js';
 import { StaticPagesView } from './views/StaticPagesView.js';
+import { MyDownloadsView } from './views/MyDownloadsView.js';
 
 import { SiteSettings } from './types.js';
 import { fetchSettings } from './lib/api.js';
@@ -64,7 +65,7 @@ export default function App() {
       } else if (section === 'news_detail' && param) {
         setCurrentView('news_detail');
         setViewParam(param);
-      } else if (['admin', 'apps', 'games', 'news', 'browse', 'about', 'faq', 'dmca', 'collections'].includes(section)) {
+      } else if (['admin', 'apps', 'games', 'news', 'browse', 'about', 'faq', 'dmca', 'collections', 'downloads'].includes(section)) {
         setCurrentView(section);
         setViewParam(param || undefined);
       } else {
@@ -177,6 +178,13 @@ export default function App() {
           <ListingView
             typeFilter="all"
             initialCategory={viewParam}
+            onSelectApp={handleSelectApp}
+            onNavigate={navigateTo}
+          />
+        )}
+
+        {currentView === 'downloads' && (
+          <MyDownloadsView
             onSelectApp={handleSelectApp}
             onNavigate={navigateTo}
           />
