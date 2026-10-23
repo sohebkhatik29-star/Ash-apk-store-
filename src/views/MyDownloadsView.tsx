@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Download, Trash2, Star, PackageOpen } from 'lucide-react';
+import { Download, Trash2, Star, PackageOpen, Clock } from 'lucide-react';
 import {
   getDownloadHistory,
   removeFromDownloadHistory,
@@ -12,13 +12,21 @@ interface MyDownloadsViewProps {
   onNavigate: (view: string) => void;
 }
 
-function formatDate(ms: number): string {
+/** Example: 23 Oct 2026 · 11:20 AM */
+function formatFullDateTime(ms: number): string {
   try {
-    return new Date(ms).toLocaleDateString(undefined, {
+    const d = new Date(ms);
+    const datePart = d.toLocaleDateString('en-IN', {
       day: 'numeric',
       month: 'short',
       year: 'numeric',
     });
+    const timePart = d.toLocaleTimeString('en-IN', {
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: true,
+    });
+    return `${datePart} · ${timePart}`;
   } catch {
     return '';
   }
@@ -32,6 +40,11 @@ export const MyDownloadsView: React.FC<MyDownloadsViewProps> = ({ onSelectApp, o
   useEffect(() => {
     refresh();
     window.scrollTo({ top: 0, behavior: 'smooth' });
+
+    // Re-read when user comes back to this tab
+    const onFocus = () => refresh();
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
   }, []);
 
   const handleRemove = (slug: string, e: React.MouseEvent) => {
@@ -77,7 +90,7 @@ export const MyDownloadsView: React.FC<MyDownloadsViewProps> = ({ onSelectApp, o
           </div>
           <p className="text-sm font-bold text-slate-700">No downloads yet</p>
           <p className="text-xs text-slate-500 max-w-xs">
-            When you download an APK, it will be saved here so you can find it again easily.
+            Jab aap website se APK download karoge, yahan list mein aa jayega — date, time, mahina aur saal ke saath.
           </p>
           <button
             type="button"
@@ -123,14 +136,17 @@ export const MyDownloadsView: React.FC<MyDownloadsViewProps> = ({ onSelectApp, o
                   {app.version}{app.size ? ` · ${app.size}` : ''}
                   {app.developer ? ` · ${app.developer}` : ''}
                 </p>
-                <div className="flex items-center gap-2 mt-0.5 text-[11px] text-slate-400">
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-1 text-[11px] text-slate-500">
                   {typeof app.rating === 'number' && (
                     <span className="flex items-center gap-0.5 text-amber-500 font-semibold">
                       <Star className="w-3 h-3 fill-amber-400" />
                       {app.rating}
                     </span>
                   )}
-                  <span>Downloaded {formatDate(app.downloadedAt)}</span>
+                  <span className="flex items-center gap-1 font-medium text-emerald-700">
+                    <Clock className="w-3 h-3" />
+                    {formatFullDateTime(app.downloadedAt)}
+                  </span>
                 </div>
               </div>
 
