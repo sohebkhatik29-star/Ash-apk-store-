@@ -7,6 +7,7 @@ import multer from 'multer';
 import { db } from './db.js';
 import { requireAdminAuth, AuthRequest, hashPassword } from './auth.js';
 import { AppItem, Category, Banner, SiteSettings } from '../src/types.js';
+import { initTelegramBot, getTelegramBotStatusInfo } from './telegramBot.js';
 
 const MAX_UPLOAD_BYTES = 3 * 1024 * 1024 * 1024; // 3 GB
 const MAX_CHUNK_BYTES = 10 * 1024 * 1024; // 10 MB per chunk
@@ -285,6 +286,16 @@ export function setupAdminRoutes(app: Express, uploadsDir: string) {
     data.activityLogs = [];
     db.save();
     res.json({ success: true });
+  });
+
+  app.get('/api/admin/telegram-bot/status', requireAdminAuth, (_req: AuthRequest, res: Response) => {
+    res.json(getTelegramBotStatusInfo());
+  });
+
+  app.post('/api/admin/telegram-bot/restart', requireAdminAuth, (_req: AuthRequest, res: Response) => {
+    const result = initTelegramBot();
+    const status = getTelegramBotStatusInfo();
+    res.json({ ...status, success: result.success, message: result.message });
   });
 
   // Chunked upload initialization (supports up to 3 GB files through reverse proxies)

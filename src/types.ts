@@ -99,6 +99,9 @@ export interface SiteSettings {
   telegramUrl: string;
   telegramBotToken?: string;
   telegramAdminChatId?: string;
+  telegramApiId?: string;
+  telegramApiHash?: string;
+  gofileToken?: string;
   telegramStorageChannelId?: string;
   contactEmail: string;
   downloadTimerSeconds: number;

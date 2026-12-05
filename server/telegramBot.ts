@@ -1,25 +1,51 @@
 import TelegramBotModule from 'node-telegram-bot-api';
+import { TelegramClient } from 'telegram';
+import { StringSession } from 'telegram/sessions/index.js';
 import fs from 'fs';
 import path from 'path';
 import https from 'https';
 import http from 'http';
+import crypto from 'crypto';
 import { db } from './db.js';
 import { AppItem, AppType, DownloadLink } from '../src/types.js';
 
 const TELEGRAM_BOT_MAX_DOWNLOAD = 20 * 1024 * 1024;
-const TelegramBot: any = typeof TelegramBotModule === 'function' ? TelegramBotModule : (TelegramBotModule as any)?.default || TelegramBotModule;
+const DEFAULT_ADMIN_TELEGRAM_ID = '5566977478';
+const TelegramBot: any =
+  typeof TelegramBotModule === 'function'
+    ? TelegramBotModule
+    : (TelegramBotModule as any)?.default || TelegramBotModule;
+
+type WizardStep =
+  | 'UPLOADING'
+  | 'TITLE'
+  | 'DEVELOPER'
+  | 'TYPE'
+  | 'CATEGORY'
+  | 'VERSION'
+  | 'MIN_ANDROID'
+  | 'MOD_FEATURES'
+  | 'DESCRIPTION'
+  | 'ICON'
+  | 'BANNER'
+  | 'SCREENSHOTS'
+  | 'STATUS'
+  | 'EXTERNAL_URL'
+  | 'CONFIRM';
 
 interface UploadWizardSession {
   chatId: number;
   userId: number;
-  step: 'TITLE' | 'DEVELOPER' | 'TYPE' | 'CATEGORY' | 'STATUS' | 'VERSION' | 'MIN_ANDROID' | 'MOD_FEATURES' | 'ICON' | 'BANNER' | 'EXTERNAL_URL' | 'CONFIRM';
+  messageId: number;
+  step: WizardStep;
   fileId: string;
   fileUniqueId: string;
   rawFileName: string;
   fileSizeStr: string;
   fileSizeBytes: number;
-  externalUrl: string;
   localUploadUrl: string;
+  gofileUrl: string;
+  externalUrl: string;
   title: string;
   developer: string;
   type: AppType;
@@ -30,6 +56,9 @@ interface UploadWizardSession {
   modFeatures: string;
   icon: string;
   banner: string;
+  screenshots: string[];
+  screenshotPromptMsgId?: number;
+  screenshotTimer?: NodeJS.Timeout;
   shortDescription: string;
   description: string;
 }
@@ -37,193 +66,1150 @@ interface UploadWizardSession {
 const userSessions = new Map<number, UploadWizardSession>();
 let botInstance: any = null;
 let currentBotToken: string | null = null;
+let botMeta: { username?: string; firstName?: string; botId?: number } = {};
+
+let mtprotoClient: TelegramClient | null = null;
+let mtprotoKey = '';
+
+function getSiteOrigin(): string {
+  const raw =
+    process.env.RENDER_EXTERNAL_URL ||
+    process.env.APP_URL ||
+    'https://ash-apk-store-2hfs.onrender.com';
+  return raw.replace(/\/+$/, '');
+}
+
+function getAllowedAdminIds(): Set<string> {
+  const settings = db.getData().settings;
+  const raw = [
+    DEFAULT_ADMIN_TELEGRAM_ID,
+    process.env.TELEGRAM_ADMIN_ID || '',
+    settings.telegramAdminChatId || '',
+  ]
+    .join(',')
+    .split(/[\s,]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  return new Set(raw);
+}
+
+function isAuthorizedTelegramUser(userId?: number | string): boolean {
+  if (!userId) return false;
+  return getAllowedAdminIds().has(String(userId).trim());
+}
+
+function getMtprotoCreds(): { apiId: number; apiHash: string } | null {
+  const settings = db.getData().settings;
+  const rawId = (process.env.TELEGRAM_API_ID || settings.telegramApiId || '').trim();
+  const rawHash = (process.env.TELEGRAM_API_HASH || settings.telegramApiHash || '').trim();
+  const apiId = Number(rawId);
+  if (!Number.isInteger(apiId) || apiId <= 0 || !rawHash) return null;
+  return { apiId, apiHash: rawHash };
+}
 
 function slugify(text: string): string {
-  return text.toString().toLowerCase().trim().replace(/\s+/g, '-').replace(/[^\w-]+/g, '').replace(/--+/g, '-').replace(/^-+/, '').replace(/-+$/, '') || `app-${Date.now()}`;
+  return (
+    text
+      .toString()
+      .toLowerCase()
+      .trim()
+      .replace(/\s+/g, '-')
+      .replace(/[^\w-]+/g, '')
+      .replace(/--+/g, '-')
+      .replace(/^-+/, '')
+      .replace(/-+$/, '') || `app-${Date.now()}`
+  );
 }
+
 function formatBytes(bytes: number): string {
-  if (bytes === 0) return '0 B';
-  const k = 1024;
-  const sizes = ['B', 'KB', 'MB', 'GB'];
-  const i = Math.floor(Math.log(bytes) / Math.log(k));
-  return `${parseFloat((bytes / Math.pow(k, i)).toFixed(1))} ${sizes[i]}`;
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
 }
+
+function formatSpeed(bytesPerSec: number): string {
+  if (!Number.isFinite(bytesPerSec) || bytesPerSec <= 0) return '0 KB/s';
+  if (bytesPerSec < 1024 * 1024) return `${(bytesPerSec / 1024).toFixed(1)} KB/s`;
+  return `${(bytesPerSec / (1024 * 1024)).toFixed(2)} MB/s`;
+}
+
+function formatEta(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds < 0) return '--';
+  const s = Math.ceil(seconds);
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60);
+  return `${m}m ${s % 60}s`;
+}
+
+function makeProgressBar(percent: number): string {
+  const clamped = Math.max(0, Math.min(100, percent));
+  const filled = Math.round((clamped / 100) * 10);
+  return `[${'■'.repeat(filled)}${'□'.repeat(10 - filled)}]`;
+}
+
 function cleanTitleFromFilename(filename: string): { title: string; version?: string } {
-  let clean = filename.replace(/\.(apk|xapk|apks|zip)$/i, '');
+  let clean = filename.replace(/\.(apk|xapk|apks|zip|obb)$/i, '');
   const versionMatch = clean.match(/v?(\d+\.\d+(\.\d+)?(\.[a-zA-Z0-9]+)?)/i);
-  const version = versionMatch ? (versionMatch[0].startsWith('v') ? versionMatch[0] : `v${versionMatch[0]}`) : undefined;
-  clean = clean.replace(/[-_]/g, ' ').replace(/\b(mod|unlocked|apk|premium|pro|vip|mega|menu|final|beta|patched|v\d+[\d\.]*)\b/gi, '').replace(/\s+/g, ' ').trim();
-  return { title: clean || filename.replace(/\.(apk|xapk|apks)$/i, ''), version };
+  const version = versionMatch
+    ? versionMatch[0].toLowerCase().startsWith('v')
+      ? versionMatch[0]
+      : `v${versionMatch[0]}`
+    : undefined;
+  clean = clean
+    .replace(/[-_]/g, ' ')
+    .replace(/\b(mod|unlocked|apk|xapk|premium|pro|vip|mega|menu|final|beta|patched|sign|v\d+[\d.]*)\b/gi, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return { title: clean || filename.replace(/\.(apk|xapk|apks|zip|obb)$/i, ''), version };
+}
+
+function getUploadsDir(): string {
+  const dir = path.join(process.cwd(), 'public', 'uploads');
+  if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+  return dir;
+}
+
+async function safeEditMessage(bot: any, chatId: number, messageId: number, text: string, extra?: any) {
+  try {
+    await bot.editMessageText(text, { chat_id: chatId, message_id: messageId, ...extra });
+  } catch {
+    // Ignore "message is not modified" / rate-limit transient errors
+  }
+}
+
+async function ensureMtprotoClient(botToken: string): Promise<TelegramClient | null> {
+  const creds = getMtprotoCreds();
+  if (!creds) return null;
+  const key = `${creds.apiId}:${creds.apiHash}:${botToken}`;
+  if (mtprotoClient && mtprotoKey === key && mtprotoClient.connected) {
+    return mtprotoClient;
+  }
+  try {
+    if (mtprotoClient) {
+      await mtprotoClient.disconnect().catch(() => {});
+    }
+    const client = new TelegramClient(new StringSession(''), creds.apiId, creds.apiHash, {
+      connectionRetries: 5,
+    });
+    client.setLogLevel('none' as any);
+    await client.start({ botAuthToken: botToken });
+    mtprotoClient = client;
+    mtprotoKey = key;
+    return client;
+  } catch (err: any) {
+    console.error('[TelegramBot] MTProto start failed:', err?.message || err);
+    return null;
+  }
+}
+
+async function downloadViaUrlToFile(
+  fileUrl: string,
+  destPath: string,
+  totalSizeHint: number,
+  onProgress?: (downloaded: number, total: number, speedBps: number) => void
+): Promise<boolean> {
+  return new Promise((resolve) => {
+    const startTime = Date.now();
+    const visit = (url: string, redirects = 0) => {
+      if (redirects > 5) return resolve(false);
+      const client = url.startsWith('https') ? https : http;
+      client
+        .get(url, (res) => {
+          if (res.statusCode && res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
+            res.resume();
+            return visit(res.headers.location, redirects + 1);
+          }
+          if (!res.statusCode || res.statusCode >= 400) {
+            res.resume();
+            return resolve(false);
+          }
+          const headerLen = Number(res.headers['content-length'] || 0);
+          const total = headerLen || totalSizeHint || 0;
+          let downloaded = 0;
+          const stream = fs.createWriteStream(destPath);
+          res.on('data', (chunk: Buffer) => {
+            downloaded += chunk.length;
+            const elapsed = Math.max(0.1, (Date.now() - startTime) / 1000);
+            onProgress?.(downloaded, total, downloaded / elapsed);
+          });
+          res.pipe(stream);
+          stream.on('finish', () => {
+            stream.close();
+            resolve(fs.existsSync(destPath) && fs.statSync(destPath).size > 0);
+          });
+          stream.on('error', () => resolve(false));
+        })
+        .on('error', () => resolve(false));
+    };
+    visit(fileUrl);
+  });
+}
+
+async function downloadImageFromTelegram(bot: any, fileId: string, prefix: string): Promise<string | null> {
+  try {
+    const fileLink: string = await bot.getFileLink(fileId);
+    const ext = path.extname(fileLink.split('?')[0]).toLowerCase() || '.jpg';
+    const safeExt = ['.jpg', '.jpeg', '.png', '.webp'].includes(ext) ? ext : '.jpg';
+    const destName = `${prefix}-${Date.now()}-${crypto.randomBytes(3).toString('hex')}${safeExt}`;
+    const destPath = path.join(getUploadsDir(), destName);
+    const ok = await downloadViaUrlToFile(fileLink, destPath, 0);
+    return ok ? `/uploads/${destName}` : null;
+  } catch {
+    return null;
+  }
+}
+
+async function uploadFileToGoFile(
+  filePath: string,
+  originalName: string,
+  totalBytes: number,
+  onProgress?: (uploaded: number, total: number, speedBps: number) => void
+): Promise<string | null> {
+  return new Promise((resolve) => {
+    try {
+      const settings = db.getData().settings;
+      const gofileToken = (process.env.GOFILE_TOKEN || settings.gofileToken || '').trim();
+      const boundary = `----AshApkForm${crypto.randomBytes(12).toString('hex')}`;
+      const safeFileName = originalName.replace(/"/g, '_');
+
+      let preBody = '';
+      if (gofileToken) {
+        preBody += `--${boundary}\r\nContent-Disposition: form-data; name="token"\r\n\r\n${gofileToken}\r\n`;
+      }
+      preBody += `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="${safeFileName}"\r\nContent-Type: application/vnd.android.package-archive\r\n\r\n`;
+      const postBody = `\r\n--${boundary}--\r\n`;
+
+      const preBuf = Buffer.from(preBody, 'utf8');
+      const postBuf = Buffer.from(postBody, 'utf8');
+      const contentLength = preBuf.length + totalBytes + postBuf.length;
+
+      const req = https.request(
+        {
+          hostname: 'upload.gofile.io',
+          path: '/uploadfile',
+          method: 'POST',
+          headers: {
+            'Content-Type': `multipart/form-data; boundary=${boundary}`,
+            'Content-Length': contentLength,
+          },
+        },
+        (res) => {
+          let raw = '';
+          res.on('data', (d) => (raw += d.toString()));
+          res.on('end', () => {
+            try {
+              const json = JSON.parse(raw);
+              if (json?.status === 'ok' && json?.data?.downloadPage) {
+                resolve(String(json.data.downloadPage));
+              } else {
+                resolve(null);
+              }
+            } catch {
+              resolve(null);
+            }
+          });
+        }
+      );
+
+      req.on('error', () => resolve(null));
+      req.setTimeout(10 * 60 * 1000, () => {
+        req.destroy();
+        resolve(null);
+      });
+
+      req.write(preBuf);
+      const startTime = Date.now();
+      let sent = 0;
+      const stream = fs.createReadStream(filePath, { highWaterMark: 256 * 1024 });
+      stream.on('data', (chunk: Buffer) => {
+        sent += chunk.length;
+        const elapsed = Math.max(0.1, (Date.now() - startTime) / 1000);
+        onProgress?.(sent, totalBytes, sent / elapsed);
+      });
+      stream.on('end', () => {
+        req.write(postBuf);
+        req.end();
+      });
+      stream.on('error', () => {
+        req.destroy();
+        resolve(null);
+      });
+      stream.pipe(req, { end: false });
+    } catch {
+      resolve(null);
+    }
+  });
 }
 
 export function initTelegramBot(): { success: boolean; message: string; botUser?: string } {
   const settings = db.getData().settings;
-  const token = process.env.TELEGRAM_BOT_TOKEN || settings.telegramBotToken;
-  if (!token || token.trim() === '') {
-    if (botInstance) { try { botInstance.stopPolling(); } catch {} botInstance = null; currentBotToken = null; }
+  const token = (process.env.TELEGRAM_BOT_TOKEN || settings.telegramBotToken || '').trim();
+  if (!token) {
+    if (botInstance) {
+      try {
+        botInstance.stopPolling();
+      } catch {}
+      botInstance = null;
+      currentBotToken = null;
+      botMeta = {};
+    }
     return { success: false, message: 'No Telegram bot token configured.' };
   }
-  if (botInstance && currentBotToken === token) return { success: true, message: 'Telegram Bot already running.' };
+  if (botInstance && currentBotToken === token) {
+    return { success: true, message: 'Telegram Bot already running.', botUser: botMeta.username };
+  }
   try {
-    if (botInstance) { try { botInstance.stopPolling(); } catch {} }
-    const bot = new TelegramBot(token.trim(), { polling: true });
+    if (botInstance) {
+      try {
+        botInstance.stopPolling();
+      } catch {}
+    }
+    const bot = new TelegramBot(token, { polling: true });
     botInstance = bot;
-    currentBotToken = token.trim();
-    setupBotHandlers(bot);
-    bot.getMe().then((me: any) => console.log(`Bot @${me.username} ready`)).catch(() => {});
+    currentBotToken = token;
+    setupBotHandlers(bot, token);
+    bot
+      .getMe()
+      .then((me: any) => {
+        botMeta = { username: me.username, firstName: me.first_name, botId: me.id };
+        console.log(`[AshApk] Telegram Bot @${me.username} ready (Admin ID locked: ${Array.from(getAllowedAdminIds()).join(', ')})`);
+      })
+      .catch(() => {});
     return { success: true, message: 'Telegram Bot initialized!' };
   } catch (error: any) {
     return { success: false, message: error.message || 'Failed to start bot' };
   }
 }
 
-export function getTelegramBot(): any { return botInstance; }
-
-function setupBotHandlers(bot: any) {
-  bot.onText(/\/start/, async (msg: any) => {
-    const chatId = msg.chat.id;
-    userSessions.delete(chatId);
-    bot.sendMessage(chatId, `Welcome! Send an APK to upload.\n\n≤20MB auto-saved. >20MB needs MediaFire/GoFile link at the end.\n\n/skip /cancel /apps`, { parse_mode: 'Markdown' });
-  });
-
-  bot.on('document', async (msg: any) => {
-    const chatId = msg.chat.id;
-    const doc = msg.document;
-    if (!doc) return;
-    const fileName = doc.file_name || `app_${Date.now()}.apk`;
-    const fileSize = doc.file_size || 0;
-    const sizeFormatted = formatBytes(fileSize);
-    const { title: guessedTitle, version: guessedVersion } = cleanTitleFromFilename(fileName);
-    const session: UploadWizardSession = {
-      chatId, userId: msg.from?.id || 0, step: 'TITLE',
-      fileId: doc.file_id, fileUniqueId: doc.file_unique_id, rawFileName: fileName,
-      fileSizeStr: sizeFormatted, fileSizeBytes: fileSize,
-      title: guessedTitle, developer: 'AshApk Verified', type: 'game', category: 'Arcade',
-      status: 'published', version: guessedVersion || 'v1.0.0', minAndroid: 'Android 6.0+',
-      modFeatures: '', icon: '', banner: '', shortDescription: '', description: '',
-      externalUrl: '', localUploadUrl: '',
-    };
-    userSessions.set(chatId, session);
-    const note = fileSize > TELEGRAM_BOT_MAX_DOWNLOAD
-      ? `\nLarge file: paste MediaFire/GoFile link at the end.`
-      : `\nUnder 20MB: will save to server.`;
-    bot.sendMessage(chatId, `APK received: ${fileName} (${sizeFormatted})${note}\n\nStep 1: Title? (or Skip for ${guessedTitle})`, {
-      reply_markup: { inline_keyboard: [[{ text: `Skip (${guessedTitle})`, callback_data: 'skip_step' }], [{ text: 'Cancel', callback_data: 'cancel_upload' }]] }
-    });
-  });
-
-  bot.on('message', async (msg: any) => {
-    const chatId = msg.chat.id;
-    const text = msg.text?.trim();
-    if (!text || text.startsWith('/')) return;
-    const session = userSessions.get(chatId);
-    if (!session) return;
-    if (session.step === 'TITLE') { session.title = text; session.step = 'DEVELOPER'; bot.sendMessage(chatId, 'Step 2: Developer name?'); }
-    else if (session.step === 'DEVELOPER') { session.developer = text; session.step = 'VERSION'; bot.sendMessage(chatId, 'Step 3: Version?'); }
-    else if (session.step === 'VERSION') { session.version = text.startsWith('v') ? text : `v${text}`; afterBannerStep(bot, chatId, session); }
-    else if (session.step === 'EXTERNAL_URL') {
-      if (text.startsWith('http')) { session.externalUrl = text.trim(); showConfirmationReview(bot, chatId, session); }
-      else bot.sendMessage(chatId, 'Paste https:// direct download URL');
-    }
-  });
-
-  bot.on('callback_query', async (query: any) => {
-    const chatId = query.message?.chat.id;
-    const data = query.data;
-    if (!chatId || !data) return;
-    const session = userSessions.get(chatId);
-    if (data === 'cancel_upload') { userSessions.delete(chatId); bot.answerCallbackQuery(query.id); bot.sendMessage(chatId, 'Cancelled.'); return; }
-    if (data === 'skip_step' && session) {
-      bot.answerCallbackQuery(query.id);
-      if (session.step === 'TITLE') { session.step = 'DEVELOPER'; bot.sendMessage(chatId, 'Step 2: Developer?'); }
-      else if (session.step === 'DEVELOPER') { session.step = 'VERSION'; bot.sendMessage(chatId, 'Step 3: Version?'); }
-      else if (session.step === 'VERSION') { afterBannerStep(bot, chatId, session); }
-      return;
-    }
-    if (data === 'confirm_publish' && session) {
-      bot.answerCallbackQuery(query.id);
-      await publishAppToWebsite(bot, chatId, session);
-    }
-    if (data === 'confirm_reject') { userSessions.delete(chatId); bot.answerCallbackQuery(query.id); bot.sendMessage(chatId, 'Cancelled.'); }
-  });
+export function getTelegramBot(): any {
+  return botInstance;
 }
 
-function afterBannerStep(bot: any, chatId: number, session: UploadWizardSession) {
-  if (session.fileSizeBytes > TELEGRAM_BOT_MAX_DOWNLOAD && !session.externalUrl) {
-    session.step = 'EXTERNAL_URL';
-    bot.sendMessage(chatId, `File is ${session.fileSizeStr} (>20MB).\nPaste MediaFire / GoFile / Pixeldrain direct link:`);
-    return;
+export function getTelegramBotStatusInfo() {
+  const settings = db.getData().settings;
+  const token = (process.env.TELEGRAM_BOT_TOKEN || settings.telegramBotToken || '').trim();
+  const active = Boolean(botInstance && token);
+  const creds = getMtprotoCreds();
+  return {
+    configured: Boolean(token),
+    active,
+    connected: active,
+    username: botMeta.username,
+    botUsername: botMeta.username,
+    firstName: botMeta.firstName,
+    botId: botMeta.botId,
+    mtprotoConfigured: Boolean(creds),
+    adminTelegramId: Array.from(getAllowedAdminIds()).join(', '),
+    message: active
+      ? `Connected as @${botMeta.username || 'bot'}`
+      : token
+        ? 'Token saved, bot disconnected.'
+        : 'Bot token not configured.',
+  };
+}
+
+function promptNextStep(bot: any, chatId: number, session: UploadWizardSession) {
+  switch (session.step) {
+    case 'TITLE':
+      return bot.sendMessage(
+        chatId,
+        `📱 *Step 1/12: App Name*\nApp ka naam likh kar bhejein:`,
+        {
+          parse_mode: 'Markdown',
+          reply_markup: {
+            inline_keyboard: [
+              [{ text: `⏭️ Skip (${session.title})`, callback_data: 'skip_step' }],
+              [{ text: '❌ Cancel', callback_data: 'cancel_upload' }],
+            ],
+          },
+        }
+      );
+
+    case 'DEVELOPER':
+      return bot.sendMessage(
+        chatId,
+        `👨‍💻 *Step 2/12: Developer Name*\nDeveloper ka naam bhejein:`,
+        {
+          parse_mode: 'Markdown',
+          reply_markup: {
+            inline_keyboard: [
+              [{ text: `⏭️ Skip (${session.developer})`, callback_data: 'skip_step' }],
+              [{ text: '❌ Cancel', callback_data: 'cancel_upload' }],
+            ],
+          },
+        }
+      );
+
+    case 'TYPE':
+      return bot.sendMessage(chatId, `🎯 *Step 3/12: Type Chunein*`, {
+        parse_mode: 'Markdown',
+        reply_markup: {
+          inline_keyboard: [
+            [
+              { text: '🎮 Game', callback_data: 'set_type:game' },
+              { text: '📱 App', callback_data: 'set_type:app' },
+            ],
+            [{ text: '❌ Cancel', callback_data: 'cancel_upload' }],
+          ],
+        },
+      });
+
+    case 'CATEGORY': {
+      const cats = db.getData().categories || [];
+      const rows: any[][] = [];
+      for (let i = 0; i < cats.length; i += 2) {
+        const row = [{ text: cats[i].name, callback_data: `set_cat:${cats[i].name.slice(0, 40)}` }];
+        if (cats[i + 1]) {
+          row.push({ text: cats[i + 1].name, callback_data: `set_cat:${cats[i + 1].name.slice(0, 40)}` });
+        }
+        rows.push(row);
+      }
+      rows.push([{ text: '❌ Cancel', callback_data: 'cancel_upload' }]);
+      return bot.sendMessage(chatId, `📂 *Step 4/12: Category Chunein* (ya naam type karein):`, {
+        parse_mode: 'Markdown',
+        reply_markup: { inline_keyboard: rows },
+      });
+    }
+
+    case 'VERSION':
+      return bot.sendMessage(chatId, `🏷️ *Step 5/12: Version*\nVersion likhein (e.g. v2.1.0):`, {
+        parse_mode: 'Markdown',
+        reply_markup: {
+          inline_keyboard: [
+            [{ text: `⏭️ Skip (${session.version})`, callback_data: 'skip_step' }],
+            [{ text: '❌ Cancel', callback_data: 'cancel_upload' }],
+          ],
+        },
+      });
+
+    case 'MIN_ANDROID':
+      return bot.sendMessage(chatId, `🤖 *Step 6/12: Min Android Version*\nSelect karein ya type karein:`, {
+        parse_mode: 'Markdown',
+        reply_markup: {
+          inline_keyboard: [
+            [
+              { text: 'Android 6.0+', callback_data: 'set_android:Android 6.0+' },
+              { text: 'Android 7.0+', callback_data: 'set_android:Android 7.0+' },
+            ],
+            [
+              { text: 'Android 8.0+', callback_data: 'set_android:Android 8.0+' },
+              { text: 'Android 10.0+', callback_data: 'set_android:Android 10.0+' },
+            ],
+            [{ text: '⏭️ Skip (Android 7.0+)', callback_data: 'skip_step' }],
+          ],
+        },
+      });
+
+    case 'MOD_FEATURES':
+      return bot.sendMessage(
+        chatId,
+        `⚡ *Step 7/12: MOD Features*\nMOD features likhein (e.g. Premium Unlocked, No Ads):`,
+        {
+          parse_mode: 'Markdown',
+          reply_markup: {
+            inline_keyboard: [
+              [{ text: '⏭️ Skip (Official / No Mod)', callback_data: 'skip_step' }],
+              [{ text: '❌ Cancel', callback_data: 'cancel_upload' }],
+            ],
+          },
+        }
+      );
+
+    case 'DESCRIPTION':
+      return bot.sendMessage(chatId, `📝 *Step 8/12: Description*\nApp ke baare me details likhein:`, {
+        parse_mode: 'Markdown',
+        reply_markup: {
+          inline_keyboard: [
+            [{ text: '⏭️ Skip (Auto Generate)', callback_data: 'skip_step' }],
+            [{ text: '❌ Cancel', callback_data: 'cancel_upload' }],
+          ],
+        },
+      });
+
+    case 'ICON':
+      return bot.sendMessage(
+        chatId,
+        `🖼️ *Step 9/12: App Icon Photo*\nApp ka Icon photo bhejein (seedha Photo, Image file, ya https:// URL):`,
+        {
+          parse_mode: 'Markdown',
+          reply_markup: {
+            inline_keyboard: [
+              [{ text: '⏭️ Skip Icon', callback_data: 'skip_step' }],
+              [{ text: '❌ Cancel', callback_data: 'cancel_upload' }],
+            ],
+          },
+        }
+      );
+
+    case 'BANNER':
+      return bot.sendMessage(
+        chatId,
+        `🎨 *Step 10/12: App Banner Photo*\nApp ka Banner photo bhejein (Photo, Image file, ya https:// URL):`,
+        {
+          parse_mode: 'Markdown',
+          reply_markup: {
+            inline_keyboard: [
+              [{ text: '⏭️ Skip Banner', callback_data: 'skip_step' }],
+              [{ text: '❌ Cancel', callback_data: 'cancel_upload' }],
+            ],
+          },
+        }
+      );
+
+    case 'SCREENSHOTS':
+      return bot
+        .sendMessage(
+          chatId,
+          `📸 *Step 11/12: App Screenshots*\nEk sath 1 ya multiple Screenshots (photos) bhejein!\n\nAbhi tak saved: *${session.screenshots.length}*`,
+          {
+            parse_mode: 'Markdown',
+            reply_markup: {
+              inline_keyboard: [
+                [{ text: `✅ Done Screenshots (${session.screenshots.length})`, callback_data: 'done_screenshots' }],
+                [{ text: '⏭️ Skip Screenshots', callback_data: 'skip_step' }],
+              ],
+            },
+          }
+        )
+        .then((sent: any) => {
+          session.screenshotPromptMsgId = sent?.message_id;
+        });
+
+    case 'STATUS':
+      return bot.sendMessage(chatId, `📢 *Step 12/12: Publication Status*`, {
+        parse_mode: 'Markdown',
+        reply_markup: {
+          inline_keyboard: [
+            [
+              { text: '🚀 Publish Now', callback_data: 'set_status:published' },
+              { text: '📝 Save as Draft', callback_data: 'set_status:draft' },
+            ],
+            [{ text: '❌ Cancel', callback_data: 'cancel_upload' }],
+          ],
+        },
+      });
+
+    case 'EXTERNAL_URL':
+      return bot.sendMessage(
+        chatId,
+        `🔗 *Download Link Required*\nYeh APK (${session.fileSizeStr}) server par auto-download nahi ho paya. Kripya GoFile / MediaFire / Direct download link paste karein:`,
+        {
+          parse_mode: 'Markdown',
+          reply_markup: {
+            inline_keyboard: [[{ text: '❌ Cancel', callback_data: 'cancel_upload' }]],
+          },
+        }
+      );
+
+    case 'CONFIRM':
+      return showConfirmationReview(bot, chatId, session);
   }
-  showConfirmationReview(bot, chatId, session);
+}
+
+function advanceAfterStatus(bot: any, chatId: number, session: UploadWizardSession) {
+  if (!session.localUploadUrl && !session.gofileUrl && !session.externalUrl) {
+    session.step = 'EXTERNAL_URL';
+  } else {
+    session.step = 'CONFIRM';
+  }
+  promptNextStep(bot, chatId, session);
 }
 
 function showConfirmationReview(bot: any, chatId: number, session: UploadWizardSession) {
   session.step = 'CONFIRM';
-  bot.sendMessage(chatId, `Review:\n${session.title} ${session.version}\n${session.developer}\n${session.fileSizeStr}\n\nUpload?`, {
-    reply_markup: { inline_keyboard: [[{ text: 'YES Upload', callback_data: 'confirm_publish' }, { text: 'Cancel', callback_data: 'confirm_reject' }]] }
+  const summary = [
+    `📋 *FINAL REVIEW — PUBLISH TO WEBSITE*`,
+    `━━━━━━━━━━━━━━━━━━`,
+    `📱 *App:* ${session.title}`,
+    `👨‍💻 *Developer:* ${session.developer}`,
+    `🎯 *Type:* ${session.type.toUpperCase()} | 📂 *Category:* ${session.category}`,
+    `🏷️ *Version:* ${session.version} | 📦 *Size:* ${session.fileSizeStr}`,
+    `🤖 *Min OS:* ${session.minAndroid}`,
+    `⚡ *MOD:* ${session.modFeatures || 'Official'}`,
+    `🖼️ *Icon:* ${session.icon ? '✅ Added' : '❌ None'} | 🎨 *Banner:* ${session.banner ? '✅ Added' : '❌ None'}`,
+    `📸 *Screenshots:* ${session.screenshots.length}`,
+    `🌐 *Website File:* ${session.localUploadUrl ? '✅ Uploaded' : '—'}`,
+    `☁️ *GoFile Mirror:* ${session.gofileUrl ? session.gofileUrl : session.externalUrl || '—'}`,
+    `📢 *Status:* ${session.status.toUpperCase()}`,
+  ].join('\n');
+
+  bot.sendMessage(chatId, summary, {
+    parse_mode: 'Markdown',
+    disable_web_page_preview: true,
+    reply_markup: {
+      inline_keyboard: [
+        [{ text: '✅ YES, Publish to Website', callback_data: 'confirm_publish' }],
+        [{ text: '❌ Cancel', callback_data: 'cancel_upload' }],
+      ],
+    },
   });
 }
 
-async function downloadTelegramFileToServer(bot: any, fileId: string, destFileName: string): Promise<string | null> {
-  try {
-    const uploadsDir = path.join(process.cwd(), 'public', 'uploads');
-    if (!fs.existsSync(uploadsDir)) fs.mkdirSync(uploadsDir, { recursive: true });
-    const destPath = path.join(uploadsDir, destFileName);
-    const fileLink: string = await bot.getFileLink(fileId);
-    await new Promise<void>((resolve, reject) => {
-      const client = fileLink.startsWith('https') ? https : http;
-      const fileStream = fs.createWriteStream(destPath);
-      client.get(fileLink, (response: any) => {
-        if (response.statusCode && response.statusCode >= 300 && response.statusCode < 400 && response.headers.location) {
-          const loc = response.headers.location;
-          (loc.startsWith('https') ? https : http).get(loc, (res2: any) => { res2.pipe(fileStream); fileStream.on('finish', () => { fileStream.close(); resolve(); }); }).on('error', reject);
-          return;
-        }
-        response.pipe(fileStream);
-        fileStream.on('finish', () => { fileStream.close(); resolve(); });
-      }).on('error', reject);
+function setupBotHandlers(bot: any, botToken: string) {
+  bot.onText(/\/start/, async (msg: any) => {
+    if (!isAuthorizedTelegramUser(msg.from?.id)) {
+      return bot.sendMessage(msg.chat.id, '⛔ Access Denied! Yeh bot sirf AshApk Admin ke liye locked hai.');
+    }
+    const chatId = msg.chat.id;
+    userSessions.delete(chatId);
+    const creds = getMtprotoCreds();
+    bot.sendMessage(
+      chatId,
+      `👋 *AshApk Admin Bot Ready!*\n\n` +
+        `🔒 Admin ID Verified: \`${msg.from.id}\`\n` +
+        `⚡ Auto Large File (2GB+): ${creds ? '✅ MTProto Active' : '⚠️ Standard 20MB (Add API ID/Hash in Admin → Bot for >20MB)'}\n\n` +
+        `📤 *Kaise use karein:*\n` +
+        `Seedha koi bhi *.apk / .xapk / .zip* file bhejein ya forward karein — bot pehle APK upload karega aur phir ek-ek karke saari details (Name, Developer, Category, Icon, Banner, Multiple Screenshots) maangega!\n\n` +
+        `Commands: /apps | /skip | /cancel`,
+      { parse_mode: 'Markdown' }
+    );
+  });
+
+  bot.onText(/\/apps/, async (msg: any) => {
+    if (!isAuthorizedTelegramUser(msg.from?.id)) {
+      return bot.sendMessage(msg.chat.id, '⛔ Access Denied!');
+    }
+    const apps = db.getData().apps.slice(0, 10);
+    if (!apps.length) {
+      return bot.sendMessage(msg.chat.id, 'Abhi website par koi app nahi hai.');
+    }
+    const origin = getSiteOrigin();
+    const lines = apps.map(
+      (a, idx) => `${idx + 1}. *${a.title}* (${a.version} • ${a.size}) — ${origin}/#/app/${a.slug}`
+    );
+    bot.sendMessage(msg.chat.id, `📱 *Recent Website Apps:*\n\n${lines.join('\n')}`, {
+      parse_mode: 'Markdown',
+      disable_web_page_preview: true,
     });
-    if (fs.existsSync(destPath) && fs.statSync(destPath).size > 0) return `/uploads/${destFileName}`;
-    return null;
-  } catch { return null; }
+  });
+
+  bot.onText(/\/cancel/, async (msg: any) => {
+    if (!isAuthorizedTelegramUser(msg.from?.id)) return;
+    userSessions.delete(msg.chat.id);
+    bot.sendMessage(msg.chat.id, '❌ Current upload cancelled.');
+  });
+
+  bot.onText(/\/skip/, async (msg: any) => {
+    if (!isAuthorizedTelegramUser(msg.from?.id)) return;
+    const session = userSessions.get(msg.chat.id);
+    if (!session) return bot.sendMessage(msg.chat.id, 'Koi active upload nahi chal raha.');
+    handleStepSkip(bot, msg.chat.id, session);
+  });
+
+  bot.on('photo', async (msg: any) => {
+    if (!isAuthorizedTelegramUser(msg.from?.id)) {
+      return bot.sendMessage(msg.chat.id, '⛔ Access Denied!');
+    }
+    const chatId = msg.chat.id;
+    const session = userSessions.get(chatId);
+    if (!session) return;
+
+    const photos = msg.photo || [];
+    const best = photos[photos.length - 1];
+    if (!best?.file_id) return;
+
+    await handleIncomingImage(bot, chatId, session, best.file_id);
+  });
+
+  bot.on('document', async (msg: any) => {
+    if (!isAuthorizedTelegramUser(msg.from?.id)) {
+      return bot.sendMessage(msg.chat.id, '⛔ Access Denied! Yeh bot sirf AshApk Admin ke liye locked hai.');
+    }
+    const chatId = msg.chat.id;
+    const doc = msg.document;
+    if (!doc) return;
+
+    const sessionExisting = userSessions.get(chatId);
+    const mime = String(doc.mime_type || '').toLowerCase();
+    const fileName = doc.file_name || `app_${Date.now()}.apk`;
+    const ext = path.extname(fileName).toLowerCase();
+
+    // If admin is currently on ICON / BANNER / SCREENSHOTS and sends an image as a Document
+    if (
+      sessionExisting &&
+      ['ICON', 'BANNER', 'SCREENSHOTS'].includes(sessionExisting.step) &&
+      (mime.startsWith('image/') || ['.png', '.jpg', '.jpeg', '.webp'].includes(ext))
+    ) {
+      await handleIncomingImage(bot, chatId, sessionExisting, doc.file_id);
+      return;
+    }
+
+    const fileSize = Number(doc.file_size || 0);
+    const sizeFormatted = formatBytes(fileSize);
+    const { title: guessedTitle, version: guessedVersion } = cleanTitleFromFilename(fileName);
+
+    const statusMsg = await bot.sendMessage(
+      chatId,
+      `⏳ *PROCESSING...*\n━━━━━━━━━━━━━━━━━━\n📁 File: \`${fileName}\`\n📦 Size: ${sizeFormatted}\n🔄 Status: Initializing download...`,
+      { parse_mode: 'Markdown' }
+    );
+
+    const session: UploadWizardSession = {
+      chatId,
+      userId: msg.from?.id || 0,
+      messageId: msg.message_id,
+      step: 'UPLOADING',
+      fileId: doc.file_id,
+      fileUniqueId: doc.file_unique_id,
+      rawFileName: fileName,
+      fileSizeStr: sizeFormatted,
+      fileSizeBytes: fileSize,
+      localUploadUrl: '',
+      gofileUrl: '',
+      externalUrl: '',
+      title: guessedTitle,
+      developer: 'AshApk Verified',
+      type: 'game',
+      category: db.getData().categories[0]?.name || 'Arcade',
+      status: 'published',
+      version: guessedVersion || 'v1.0.0',
+      minAndroid: 'Android 7.0+',
+      modFeatures: '',
+      icon: '',
+      banner: '',
+      screenshots: [],
+      shortDescription: '',
+      description: '',
+    };
+    userSessions.set(chatId, session);
+
+    const safeFileName = `${Date.now()}-${slugify(guessedTitle)}${ext || '.apk'}`;
+    const destPath = path.join(getUploadsDir(), safeFileName);
+    let lastUiUpdate = 0;
+    let downloadedOk = false;
+
+    const updateProgressCard = async (phase: string, doneBytes: number, totalBytes: number, speedBps: number) => {
+      const now = Date.now();
+      if (now - lastUiUpdate < 1800) return;
+      lastUiUpdate = now;
+      const pct = totalBytes > 0 ? Math.min(99.9, (doneBytes / totalBytes) * 100) : 0;
+      const eta = speedBps > 0 && totalBytes > doneBytes ? (totalBytes - doneBytes) / speedBps : -1;
+      await safeEditMessage(
+        bot,
+        chatId,
+        statusMsg.message_id,
+        `${phase}\n━━━━━━━━━━━━━━━━━━\n📁 File: \`${fileName}\`\n📦 Size: ${sizeFormatted}\n📊 Bar: ${makeProgressBar(pct)}\n📈 Done: ${pct.toFixed(1)}%\n⚡ Speed: ${formatSpeed(speedBps)} | ⏱️ ETI: ${formatEta(eta)}`,
+        { parse_mode: 'Markdown' }
+      );
+    };
+
+    try {
+      if (fileSize <= TELEGRAM_BOT_MAX_DOWNLOAD) {
+        const fileLink: string = await bot.getFileLink(doc.file_id);
+        downloadedOk = await downloadViaUrlToFile(fileLink, destPath, fileSize, (done, total, speed) => {
+          void updateProgressCard('⬇️ *DOWNLOADING...*', done, total, speed);
+        });
+      } else {
+        // First try MTProto client if TELEGRAM_API_ID + HASH are configured (supports 2GB+)
+        const client = await ensureMtprotoClient(botToken);
+        if (client) {
+          const dlStart = Date.now();
+          try {
+            const messages = await client.getMessages(chatId, { ids: [msg.message_id] });
+            const tgMsg = messages?.[0];
+            if (tgMsg?.media) {
+              await client.downloadMedia(tgMsg, {
+                outputFile: destPath,
+                progressCallback: (received: any, total: any) => {
+                  const recNum = Number(received || 0);
+                  const totNum = Number(total || fileSize || 1);
+                  const elapsed = Math.max(0.1, (Date.now() - dlStart) / 1000);
+                  void updateProgressCard('⬇️ *DOWNLOADING...*', recNum, totNum, recNum / elapsed);
+                },
+              });
+              downloadedOk = fs.existsSync(destPath) && fs.statSync(destPath).size > 0;
+            }
+          } catch (mtErr: any) {
+            console.error('[TelegramBot] MTProto download error:', mtErr?.message || mtErr);
+          }
+        }
+        // Fallback try Bot API link (if user runs custom local Bot API server)
+        if (!downloadedOk) {
+          try {
+            const fileLink: string = await bot.getFileLink(doc.file_id);
+            downloadedOk = await downloadViaUrlToFile(fileLink, destPath, fileSize, (done, total, speed) => {
+              void updateProgressCard('⬇️ *DOWNLOADING...*', done, total, speed);
+            });
+          } catch {
+            downloadedOk = false;
+          }
+        }
+      }
+
+      if (downloadedOk) {
+        const actualSize = fs.statSync(destPath).size;
+        session.fileSizeBytes = actualSize;
+        session.fileSizeStr = formatBytes(actualSize);
+        session.localUploadUrl = `/uploads/${safeFileName}`;
+
+        await safeEditMessage(
+          bot,
+          chatId,
+          statusMsg.message_id,
+          `⬆️ *UPLOADING...*\n━━━━━━━━━━━━━━━━━━\n📁 File: \`${fileName}\`\n📦 Size: ${session.fileSizeStr}\n🔄 Status: Uploading to GoFile & Website...`,
+          { parse_mode: 'Markdown' }
+        );
+
+        lastUiUpdate = 0;
+        const gofilePage = await uploadFileToGoFile(destPath, fileName, actualSize, (uploaded, total, speed) => {
+          void updateProgressCard('⬆️ *UPLOADING TO GOFILE...*', uploaded, total, speed);
+        });
+        if (gofilePage) {
+          session.gofileUrl = gofilePage;
+        }
+
+        const siteDirectLink = `${getSiteOrigin()}${session.localUploadUrl}`;
+        await safeEditMessage(
+          bot,
+          chatId,
+          statusMsg.message_id,
+          `✅ *UPLOAD COMPLETE!*\n━━━━━━━━━━━━━━━━━━\n📁 File: \`${fileName}\`\n📦 Size: ${session.fileSizeStr}\n🌐 Server Link: ${siteDirectLink}\n☁️ GoFile: ${session.gofileUrl || 'Saved on Website Server'}\n\nAb ek-ek karke App ki details bhejein 👇`,
+          { parse_mode: 'Markdown', disable_web_page_preview: true }
+        );
+      } else {
+        await safeEditMessage(
+          bot,
+          chatId,
+          statusMsg.message_id,
+          `⚠️ *File > 20 MB (${sizeFormatted})*\n━━━━━━━━━━━━━━━━━━\nStandard Bot API 20 MB se badi file direct download nahi kar sakta jab tak *Admin → Bot* me \`API ID\` & \`API Hash\` (my.telegram.org) add na ho.\n\nKoi baat nahi—pehle App ki saari details bhejein, aakhir me direct GoFile/MediaFire link paste kar dena 👇`,
+          { parse_mode: 'Markdown' }
+        );
+      }
+    } catch (err: any) {
+      await safeEditMessage(
+        bot,
+        chatId,
+        statusMsg.message_id,
+        `⚠️ Upload warning: ${err?.message || 'Error'}\nApp details step shuru kar rahe hain 👇`
+      );
+    }
+
+    session.step = 'TITLE';
+    promptNextStep(bot, chatId, session);
+  });
+
+  bot.on('message', async (msg: any) => {
+    if (!isAuthorizedTelegramUser(msg.from?.id)) {
+      if (msg.text && !msg.text.startsWith('/')) {
+        bot.sendMessage(msg.chat.id, '⛔ Access Denied! Yeh bot sirf AshApk Admin ke liye locked hai.');
+      }
+      return;
+    }
+
+    const chatId = msg.chat.id;
+    const text = msg.text?.trim();
+    if (!text || text.startsWith('/')) return;
+
+    const session = userSessions.get(chatId);
+    if (!session || session.step === 'UPLOADING') return;
+
+    switch (session.step) {
+      case 'TITLE':
+        session.title = text;
+        session.step = 'DEVELOPER';
+        return promptNextStep(bot, chatId, session);
+
+      case 'DEVELOPER':
+        session.developer = text;
+        session.step = 'TYPE';
+        return promptNextStep(bot, chatId, session);
+
+      case 'CATEGORY':
+        session.category = text;
+        session.step = 'VERSION';
+        return promptNextStep(bot, chatId, session);
+
+      case 'VERSION':
+        session.version = text.toLowerCase().startsWith('v') ? text : `v${text}`;
+        session.step = 'MIN_ANDROID';
+        return promptNextStep(bot, chatId, session);
+
+      case 'MIN_ANDROID':
+        session.minAndroid = text;
+        session.step = 'MOD_FEATURES';
+        return promptNextStep(bot, chatId, session);
+
+      case 'MOD_FEATURES':
+        session.modFeatures = text;
+        session.step = 'DESCRIPTION';
+        return promptNextStep(bot, chatId, session);
+
+      case 'DESCRIPTION':
+        session.description = text;
+        session.shortDescription = text.slice(0, 140);
+        session.step = 'ICON';
+        return promptNextStep(bot, chatId, session);
+
+      case 'ICON':
+        if (text.startsWith('http://') || text.startsWith('https://')) {
+          session.icon = text;
+          session.step = 'BANNER';
+          return promptNextStep(bot, chatId, session);
+        }
+        return bot.sendMessage(chatId, 'Kripya valid Photo bhejein, https:// image URL bhejein, ya Skip dabayein.');
+
+      case 'BANNER':
+        if (text.startsWith('http://') || text.startsWith('https://')) {
+          session.banner = text;
+          session.step = 'SCREENSHOTS';
+          return promptNextStep(bot, chatId, session);
+        }
+        return bot.sendMessage(chatId, 'Kripya valid Banner Photo bhejein, https:// image URL bhejein, ya Skip dabayein.');
+
+      case 'SCREENSHOTS':
+        if (text.startsWith('http://') || text.startsWith('https://')) {
+          session.screenshots.push(text);
+          return bot.sendMessage(
+            chatId,
+            `📸 Screenshot URL added (${session.screenshots.length}). Aur bhejein ya Done dabayein:`,
+            {
+              reply_markup: {
+                inline_keyboard: [[{ text: `✅ Done Screenshots (${session.screenshots.length})`, callback_data: 'done_screenshots' }]],
+              },
+            }
+          );
+        }
+        return bot.sendMessage(chatId, 'Screenshots (photos) bhejein ya "✅ Done Screenshots" dabayein.');
+
+      case 'EXTERNAL_URL':
+        if (text.startsWith('http://') || text.startsWith('https://')) {
+          session.externalUrl = text;
+          session.step = 'CONFIRM';
+          return promptNextStep(bot, chatId, session);
+        }
+        return bot.sendMessage(chatId, 'Kripya valid `https://` direct download link bhejein.');
+    }
+  });
+
+  bot.on('callback_query', async (query: any) => {
+    if (!isAuthorizedTelegramUser(query.from?.id)) {
+      return bot.answerCallbackQuery(query.id, { text: '⛔ Unauthorized!', show_alert: true });
+    }
+
+    const chatId = query.message?.chat.id;
+    const data = String(query.data || '');
+    if (!chatId || !data) return;
+
+    const session = userSessions.get(chatId);
+    await bot.answerCallbackQuery(query.id).catch(() => {});
+
+    if (data === 'cancel_upload') {
+      userSessions.delete(chatId);
+      return bot.sendMessage(chatId, '❌ Upload cancelled.');
+    }
+
+    if (!session) return;
+
+    if (data === 'skip_step') {
+      return handleStepSkip(bot, chatId, session);
+    }
+    if (data.startsWith('set_type:')) {
+      session.type = data.split(':')[1] === 'app' ? 'app' : 'game';
+      session.step = 'CATEGORY';
+      return promptNextStep(bot, chatId, session);
+    }
+    if (data.startsWith('set_cat:')) {
+      session.category = data.slice('set_cat:'.length);
+      session.step = 'VERSION';
+      return promptNextStep(bot, chatId, session);
+    }
+    if (data.startsWith('set_android:')) {
+      session.minAndroid = data.slice('set_android:'.length);
+      session.step = 'MOD_FEATURES';
+      return promptNextStep(bot, chatId, session);
+    }
+    if (data === 'done_screenshots') {
+      if (session.screenshotTimer) clearTimeout(session.screenshotTimer);
+      session.step = 'STATUS';
+      return promptNextStep(bot, chatId, session);
+    }
+    if (data.startsWith('set_status:')) {
+      session.status = data.split(':')[1] === 'draft' ? 'draft' : 'published';
+      return advanceAfterStatus(bot, chatId, session);
+    }
+    if (data === 'confirm_publish') {
+      return publishAppToWebsite(bot, chatId, session);
+    }
+  });
+}
+
+async function handleIncomingImage(bot: any, chatId: number, session: UploadWizardSession, fileId: string) {
+  if (session.step === 'ICON') {
+    const saved = await downloadImageFromTelegram(bot, fileId, 'icon');
+    if (saved) session.icon = saved;
+    session.step = 'BANNER';
+    return promptNextStep(bot, chatId, session);
+  }
+  if (session.step === 'BANNER') {
+    const saved = await downloadImageFromTelegram(bot, fileId, 'banner');
+    if (saved) session.banner = saved;
+    session.step = 'SCREENSHOTS';
+    return promptNextStep(bot, chatId, session);
+  }
+  if (session.step === 'SCREENSHOTS') {
+    const saved = await downloadImageFromTelegram(bot, fileId, 'ss');
+    if (saved && session.screenshots.length < 15) {
+      session.screenshots.push(saved);
+    }
+    if (session.screenshotTimer) clearTimeout(session.screenshotTimer);
+    session.screenshotTimer = setTimeout(() => {
+      const count = session.screenshots.length;
+      const text = `📸 *Screenshots saved: ${count}*\nAur photos bhejein ya niche button dabayein:`;
+      const markup = {
+        inline_keyboard: [[{ text: `✅ Done Screenshots (${count})`, callback_data: 'done_screenshots' }]],
+      };
+      if (session.screenshotPromptMsgId) {
+        void safeEditMessage(bot, chatId, session.screenshotPromptMsgId, text, {
+          parse_mode: 'Markdown',
+          reply_markup: markup,
+        });
+      } else {
+        bot.sendMessage(chatId, text, { parse_mode: 'Markdown', reply_markup: markup });
+      }
+    }, 850);
+  }
+}
+
+function handleStepSkip(bot: any, chatId: number, session: UploadWizardSession) {
+  switch (session.step) {
+    case 'TITLE':
+      session.step = 'DEVELOPER';
+      return promptNextStep(bot, chatId, session);
+    case 'DEVELOPER':
+      session.step = 'TYPE';
+      return promptNextStep(bot, chatId, session);
+    case 'TYPE':
+      session.step = 'CATEGORY';
+      return promptNextStep(bot, chatId, session);
+    case 'CATEGORY':
+      session.step = 'VERSION';
+      return promptNextStep(bot, chatId, session);
+    case 'VERSION':
+      session.step = 'MIN_ANDROID';
+      return promptNextStep(bot, chatId, session);
+    case 'MIN_ANDROID':
+      session.step = 'MOD_FEATURES';
+      return promptNextStep(bot, chatId, session);
+    case 'MOD_FEATURES':
+      session.modFeatures = '';
+      session.step = 'DESCRIPTION';
+      return promptNextStep(bot, chatId, session);
+    case 'DESCRIPTION':
+      session.shortDescription = `${session.title} ${session.version} Android APK`;
+      session.description = `${session.title} (${session.version}) by ${session.developer}. Size: ${session.fileSizeStr}.`;
+      session.step = 'ICON';
+      return promptNextStep(bot, chatId, session);
+    case 'ICON':
+      session.step = 'BANNER';
+      return promptNextStep(bot, chatId, session);
+    case 'BANNER':
+      session.step = 'SCREENSHOTS';
+      return promptNextStep(bot, chatId, session);
+    case 'SCREENSHOTS':
+      session.step = 'STATUS';
+      return promptNextStep(bot, chatId, session);
+    case 'STATUS':
+      return advanceAfterStatus(bot, chatId, session);
+  }
 }
 
 async function publishAppToWebsite(bot: any, chatId: number, session: UploadWizardSession) {
   try {
     const slug = slugify(session.title);
-    const cleanFileName = `${slug}-${session.version}.apk`.replace(/[^a-zA-Z0-9.-]/g, '_');
-    let downloadUrl = '';
-    if (session.externalUrl?.startsWith('http')) downloadUrl = session.externalUrl.trim();
-    else if (session.fileSizeBytes <= TELEGRAM_BOT_MAX_DOWNLOAD) {
-      bot.sendMessage(chatId, 'Downloading to server...');
-      downloadUrl = (await downloadTelegramFileToServer(bot, session.fileId, `${Date.now()}-${cleanFileName}`)) || `/api/download/telegram/${session.fileId}/${cleanFileName}`;
-    } else {
-      bot.sendMessage(chatId, 'Need external link for large file.');
-      return;
+    const links: DownloadLink[] = [];
+
+    if (session.localUploadUrl) {
+      links.push({
+        id: `dl_${Date.now()}_1`,
+        title: `DOWNLOAD APK ${session.version}`,
+        version: session.version,
+        type: session.modFeatures ? 'Mod' : 'Official',
+        tag: 'FAST SERVER',
+        size: session.fileSizeStr,
+        url: session.localUploadUrl,
+      });
     }
-    const dlLink: DownloadLink = {
-      id: `dl_${Date.now()}`, title: `DOWNLOAD APK ${session.version}`, version: session.version,
-      type: session.modFeatures ? 'Mod' : 'Official', tag: 'RECOMMENDED', size: session.fileSizeStr, url: downloadUrl,
-    };
+    if (session.gofileUrl) {
+      links.push({
+        id: `dl_${Date.now()}_2`,
+        title: `GOFILE CLOUD MIRROR ${session.version}`,
+        version: session.version,
+        type: session.modFeatures ? 'Mod' : 'Official',
+        tag: 'MIRROR',
+        size: session.fileSizeStr,
+        url: session.gofileUrl,
+      });
+    }
+    if (session.externalUrl) {
+      links.push({
+        id: `dl_${Date.now()}_3`,
+        title: `DIRECT DOWNLOAD ${session.version}`,
+        version: session.version,
+        type: session.modFeatures ? 'Mod' : 'Official',
+        tag: 'RECOMMENDED',
+        size: session.fileSizeStr,
+        url: session.externalUrl,
+      });
+    }
+
+    if (links.length === 0) {
+      return bot.sendMessage(chatId, '❌ Koi valid download link nahi mila.');
+    }
+
     const newApp: AppItem = {
-      id: `app_${Date.now()}`, title: session.title, slug, developer: session.developer,
-      category: session.category, type: session.type, version: session.version, size: session.fileSizeStr,
-      minAndroid: session.minAndroid, packageName: `com.${slug.replace(/-/g, '.')}`,
-      rating: 4.5, totalRatings: 0, views: 0, downloads: 0,
-      isEditorChoice: false, isMod: !!session.modFeatures, isOnline: true, modFeatures: session.modFeatures,
-      icon: session.icon || '', banner: session.banner || '',
-      screenshots: [],
-      shortDescription: session.title, description: session.title,
-      changelog: [`Added ${session.version}`], downloadLinks: [dlLink],
-      status: session.status, featured: true, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
+      id: `app_${Date.now()}`,
+      title: session.title,
+      slug,
+      developer: session.developer,
+      category: session.category,
+      type: session.type,
+      version: session.version,
+      size: session.fileSizeStr,
+      minAndroid: session.minAndroid,
+      packageName: `com.${slug.replace(/-/g, '.')}`,
+      rating: 4.8,
+      totalRatings: 1,
+      views: 0,
+      downloads: 0,
+      isEditorChoice: false,
+      isMod: Boolean(session.modFeatures),
+      isOnline: true,
+      modFeatures: session.modFeatures,
+      icon: session.icon || '',
+      banner: session.banner || session.icon || '',
+      screenshots: session.screenshots,
+      shortDescription: session.shortDescription || session.title,
+      description: session.description || session.title,
+      changelog: [`Added ${session.version}`],
+      downloadLinks: links,
+      status: session.status,
+      featured: true,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
     };
+
     const data = db.getData();
     data.apps = data.apps.filter((a: any) => a.slug !== slug);
     data.apps.unshift(newApp);
     db.save();
+    db.logActivity('TELEGRAM_UPLOAD', `Published via Bot: ${newApp.title} (${newApp.size})`, `tg:${session.userId}`);
     userSessions.delete(chatId);
-    bot.sendMessage(chatId, `LIVE! ${newApp.title}\nhttps://ash-apk-store.onrender.com/#/app/${newApp.slug}`);
+
+    const appPageUrl = `${getSiteOrigin()}/#/app/${newApp.slug}`;
+    bot.sendMessage(
+      chatId,
+      `🎉 *LIVE ON WEBSITE!*\n━━━━━━━━━━━━━━━━━━\n📱 *App:* ${newApp.title}\n👨‍💻 *Developer:* ${newApp.developer}\n📂 *Category:* ${newApp.category}\n📦 *Size:* ${newApp.size}\n📸 *Screenshots:* ${newApp.screenshots.length}\n🔗 *Link:* ${appPageUrl}`,
+      {
+        parse_mode: 'Markdown',
+        disable_web_page_preview: true,
+        reply_markup: {
+          inline_keyboard: [[{ text: '🌐 Open App Page', url: appPageUrl }]],
+        },
+      }
+    );
   } catch (e: any) {
-    bot.sendMessage(chatId, `Error: ${e.message}`);
+    bot.sendMessage(chatId, `❌ Error publishing app: ${e?.message || 'Unknown error'}`);
   }
 }

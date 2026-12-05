@@ -399,9 +399,13 @@ export async function adminUploadFile(
 export interface TelegramBotStatus {
   configured: boolean;
   active: boolean;
+  connected?: boolean;
   username?: string;
+  botUsername?: string;
   firstName?: string;
   botId?: number;
+  mtprotoConfigured?: boolean;
+  adminTelegramId?: string;
   message: string;
 }
 
@@ -413,7 +417,7 @@ export async function adminGetTelegramBotStatus(): Promise<TelegramBotStatus> {
   return res.json();
 }
 
-export async function adminRestartTelegramBot(): Promise<{ success: boolean; message: string }> {
+export async function adminRestartTelegramBot(): Promise<TelegramBotStatus & { success: boolean }> {
   const res = await fetch(`${API_BASE}/admin/telegram-bot/restart`, {
     method: 'POST',
     headers: getAdminAuthHeader(),
