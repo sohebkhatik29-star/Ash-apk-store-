@@ -1,0 +1,419 @@
+import { Request, Response, Express, NextFunction } from 'express';
+import path from 'path';
+import fs from 'fs';
+import crypto from 'crypto';
+import express from 'express';
+import multer from 'multer';
+import { db } from './db.js';
+import { requireAdminAuth, AuthRequest, hashPassword } from './auth.js';
+import { AppItem, Category, Banner, SiteSettings } from '../src/types.js';
+
+const MAX_UPLOAD_BYTES = 3 * 1024 * 1024 * 1024; // 3 GB
+const MAX_CHUNK_BYTES = 10 * 1024 * 1024; // 10 MB per chunk
+
+interface UploadSession {
+  uploadId: string;
+  originalName: string;
+  safeFilename: string;
+  expectedSize: number;
+  totalChunks: number;
+  receivedChunks: number;
+  receivedBytes: number;
+  tmpPath: string;
+  createdAt: number;
+}
+
+function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
+
+function buildSafeFilename(originalName: string): string {
+  const ext = path.extname(originalName || '').toLowerCase().replace(/[^a-z0-9.]/g, '');
+  const cleanBase =
+    path
+      .basename(originalName || 'file', path.extname(originalName || ''))
+      .replace(/[^a-z0-9]/gi, '-')
+      .replace(/-+/g, '-')
+      .replace(/^-|-$/g, '')
+      .toLowerCase() || 'file';
+  return `${Date.now()}-${cleanBase}${ext}`;
+}
+
+function moveFileSafe(srcPath: string, destPath: string) {
+  try {
+    fs.renameSync(srcPath, destPath);
+  } catch {
+    fs.copyFileSync(srcPath, destPath);
+    fs.unlinkSync(srcPath);
+  }
+}
+
+function cleanScreenshotList(raw: any): string[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .map((s: any) => String(s || '').trim())
+    .filter((s: string) => s.startsWith('http') || s.startsWith('/'));
+}
+
+export function setupAdminRoutes(app: Express, uploadsDir: string) {
+  const uploadsTmpDir = path.join(uploadsDir, '.tmp');
+  if (!fs.existsSync(uploadsTmpDir)) {
+    fs.mkdirSync(uploadsTmpDir, { recursive: true });
+  }
+  // Clean abandoned temp chunks on server startup
+  try {
+    for (const entry of fs.readdirSync(uploadsTmpDir)) {
+      fs.rmSync(path.join(uploadsTmpDir, entry), { force: true });
+    }
+  } catch {
+    // ignore cleanup errors
+  }
+
+  const uploadSessions = new Map<string, UploadSession>();
+
+  const storage = multer.diskStorage({
+    destination: (_req, _file, cb) => cb(null, uploadsDir),
+    filename: (_req, file, cb) => {
+      cb(null, buildSafeFilename(file.originalname));
+    },
+  });
+  const upload = multer({ storage, limits: { fileSize: MAX_UPLOAD_BYTES } });
+  const chunkUpload = multer({
+    storage: multer.memoryStorage(),
+    limits: { fileSize: MAX_CHUNK_BYTES, files: 1 },
+  });
+
+  app.put('/api/admin/profile', requireAdminAuth, (req: AuthRequest, res: Response) => {
+    const data = db.getData();
+    const user = data.adminUsers.find((u: any) => u.id === req.user?.id);
+    if (!user) return res.status(404).json({ error: 'User not found' });
+    const { username, email, newPassword } = req.body || {};
+    if (username) user.username = String(username).trim();
+    if (email) user.email = String(email).trim();
+    if (newPassword && String(newPassword).length >= 6) user.passwordHash = hashPassword(String(newPassword));
+    db.save();
+    res.json({ id: user.id, username: user.username, email: user.email, role: user.role });
+  });
+
+  app.post('/api/admin/apps', requireAdminAuth, (req: AuthRequest, res: Response) => {
+    const data = db.getData();
+    const raw = req.body;
+    if (!raw.title || !raw.developer || !raw.category) {
+      return res.status(400).json({ error: 'Title, developer, and category are required' });
+    }
+    const slug = (raw.slug || raw.title).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
+    const screenshots = cleanScreenshotList(raw.screenshots);
+    const newApp: AppItem = {
+      id: `app_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
+      title: raw.title.trim(),
+      slug,
+      developer: raw.developer.trim(),
+      category: raw.category,
+      type: raw.type === 'app' ? 'app' : 'game',
+      version: raw.version || 'v1.0.0',
+      size: raw.size || '50 MB',
+      minAndroid: raw.minAndroid || 'Android 6.0+',
+      packageName: raw.packageName || `com.${raw.developer.toLowerCase().replace(/[^a-z0-9]/g, '')}.${slug.replace(/[^a-z0-9]/g, '')}`,
+      rating: Number(raw.rating) || 4.5,
+      totalRatings: Number(raw.totalRatings) || 0,
+      views: Number(raw.views) || 0,
+      downloads: Number(raw.downloads) || 0,
+      isEditorChoice: Boolean(raw.isEditorChoice),
+      isMod: Boolean(raw.isMod),
+      isOnline: Boolean(raw.isOnline),
+      isPaidFree: Boolean(raw.isPaidFree),
+      badgeText: raw.badgeText || '',
+      modFeatures: raw.modFeatures || '',
+      icon: raw.icon || '',
+      banner: raw.banner || '',
+      screenshots,
+      shortDescription: raw.shortDescription || raw.title,
+      description: raw.description || raw.shortDescription || raw.title,
+      changelog: Array.isArray(raw.changelog) ? raw.changelog : ['Initial release'],
+      downloadLinks: Array.isArray(raw.downloadLinks) ? raw.downloadLinks : [],
+      status: raw.status === 'draft' ? 'draft' : 'published',
+      featured: Boolean(raw.featured),
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+    data.apps.unshift(newApp);
+    db.save();
+    db.logActivity('CREATE_APP', `Created app: ${newApp.title}`, req.user?.username || 'admin');
+    res.status(201).json(newApp);
+  });
+
+  app.put('/api/admin/apps/:id', requireAdminAuth, (req: AuthRequest, res: Response) => {
+    const data = db.getData();
+    const index = data.apps.findIndex((a: any) => a.id === req.params.id);
+    if (index === -1) return res.status(404).json({ error: 'App not found' });
+    const existing = data.apps[index];
+    const raw = req.body;
+    const screenshots = Array.isArray(raw.screenshots)
+      ? cleanScreenshotList(raw.screenshots)
+      : (existing.screenshots || []);
+    const updated: AppItem = {
+      ...existing,
+      ...raw,
+      id: existing.id,
+      createdAt: existing.createdAt,
+      updatedAt: new Date().toISOString(),
+      downloads: raw.downloads !== undefined ? Number(raw.downloads) : existing.downloads,
+      views: raw.views !== undefined ? Number(raw.views) : existing.views,
+      rating: raw.rating !== undefined ? Number(raw.rating) : existing.rating,
+      totalRatings: raw.totalRatings !== undefined ? Number(raw.totalRatings) : existing.totalRatings,
+      screenshots,
+      downloadLinks: Array.isArray(raw.downloadLinks) ? raw.downloadLinks : existing.downloadLinks,
+    };
+    data.apps[index] = updated;
+    db.save();
+    db.logActivity('UPDATE_APP', `Updated app: ${updated.title}`, req.user?.username || 'admin');
+    res.json(updated);
+  });
+
+  app.delete('/api/admin/apps/:id', requireAdminAuth, (req: AuthRequest, res: Response) => {
+    const data = db.getData();
+    const index = data.apps.findIndex((a: any) => a.id === req.params.id);
+    if (index === -1) return res.status(404).json({ error: 'App not found' });
+    const removed = data.apps.splice(index, 1)[0];
+    db.save();
+    db.logActivity('DELETE_APP', `Deleted app: ${removed.title}`, req.user?.username || 'admin');
+    res.json({ success: true, deleted: removed.id });
+  });
+
+  app.get('/api/admin/categories', requireAdminAuth, (_req: AuthRequest, res: Response) => {
+    res.json(db.getData().categories);
+  });
+
+  app.post('/api/admin/categories', requireAdminAuth, (req: AuthRequest, res: Response) => {
+    const data = db.getData();
+    const raw = req.body;
+    if (!raw.name) return res.status(400).json({ error: 'Name required' });
+    const cat: Category = {
+      id: `cat_${Date.now()}`,
+      name: raw.name.trim(),
+      slug: (raw.slug || raw.name).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, ''),
+      type: raw.type || 'both',
+      icon: raw.icon || '📱',
+      description: raw.description || '',
+      order: Number(raw.order) || data.categories.length + 1,
+    };
+    data.categories.push(cat);
+    db.save();
+    res.status(201).json(cat);
+  });
+
+  app.put('/api/admin/categories/:id', requireAdminAuth, (req: AuthRequest, res: Response) => {
+    const data = db.getData();
+    const index = data.categories.findIndex((c: any) => c.id === req.params.id);
+    if (index === -1) return res.status(404).json({ error: 'Category not found' });
+    data.categories[index] = { ...data.categories[index], ...req.body, id: data.categories[index].id };
+    db.save();
+    res.json(data.categories[index]);
+  });
+
+  app.delete('/api/admin/categories/:id', requireAdminAuth, (req: AuthRequest, res: Response) => {
+    const data = db.getData();
+    const index = data.categories.findIndex((c: any) => c.id === req.params.id);
+    if (index === -1) return res.status(404).json({ error: 'Category not found' });
+    data.categories.splice(index, 1);
+    db.save();
+    res.json({ success: true });
+  });
+
+  app.get('/api/admin/banners', requireAdminAuth, (_req: AuthRequest, res: Response) => {
+    res.json(db.getData().banners);
+  });
+
+  app.post('/api/admin/banners', requireAdminAuth, (req: AuthRequest, res: Response) => {
+    const data = db.getData();
+    const raw = req.body;
+    const banner: Banner = {
+      id: `ban_${Date.now()}`,
+      title: raw.title || '',
+      subtitle: raw.subtitle || '',
+      appSlug: raw.appSlug || '',
+      bgGradient: raw.bgGradient || 'from-blue-600 to-purple-600',
+      image: raw.image || '',
+      badge: raw.badge || '',
+      active: raw.active !== false,
+      order: Number(raw.order) || data.banners.length + 1,
+    };
+    data.banners.push(banner);
+    db.save();
+    res.status(201).json(banner);
+  });
+
+  app.put('/api/admin/banners/:id', requireAdminAuth, (req: AuthRequest, res: Response) => {
+    const data = db.getData();
+    const index = data.banners.findIndex((b: any) => b.id === req.params.id);
+    if (index === -1) return res.status(404).json({ error: 'Banner not found' });
+    data.banners[index] = { ...data.banners[index], ...req.body, id: data.banners[index].id };
+    db.save();
+    res.json(data.banners[index]);
+  });
+
+  app.delete('/api/admin/banners/:id', requireAdminAuth, (req: AuthRequest, res: Response) => {
+    const data = db.getData();
+    const index = data.banners.findIndex((b: any) => b.id === req.params.id);
+    if (index === -1) return res.status(404).json({ error: 'Banner not found' });
+    data.banners.splice(index, 1);
+    db.save();
+    res.json({ success: true });
+  });
+
+  app.get('/api/admin/settings', requireAdminAuth, (_req: AuthRequest, res: Response) => {
+    res.json(db.getData().settings);
+  });
+
+  app.put('/api/admin/settings', requireAdminAuth, (req: AuthRequest, res: Response) => {
+    const data = db.getData();
+    data.settings = { ...data.settings, ...req.body };
+    db.save();
+    res.json(data.settings);
+  });
+
+  app.get('/api/admin/logs', requireAdminAuth, (_req: AuthRequest, res: Response) => {
+    res.json(db.getData().activityLogs || []);
+  });
+
+  app.delete('/api/admin/logs', requireAdminAuth, (_req: AuthRequest, res: Response) => {
+    const data = db.getData();
+    data.activityLogs = [];
+    db.save();
+    res.json({ success: true });
+  });
+
+  // Chunked upload initialization (supports up to 3 GB files through reverse proxies)
+  app.post('/api/admin/upload/init', requireAdminAuth, express.json(), (req: AuthRequest, res: Response) => {
+    const fileName = String(req.body?.fileName || '').trim();
+    const fileSize = Number(req.body?.fileSize || 0);
+    const totalChunks = Number(req.body?.totalChunks || 0);
+
+    if (!fileName || fileSize <= 0 || fileSize > MAX_UPLOAD_BYTES) {
+      return res.status(400).json({ error: 'File size must be between 1 byte and 3 GB.' });
+    }
+    if (!Number.isInteger(totalChunks) || totalChunks < 1 || totalChunks > 1000) {
+      return res.status(400).json({ error: 'Invalid chunk count for file upload.' });
+    }
+
+    const uploadId = crypto.randomUUID();
+    const safeFilename = buildSafeFilename(fileName);
+    const tmpPath = path.join(uploadsTmpDir, `${uploadId}.part`);
+    fs.writeFileSync(tmpPath, Buffer.alloc(0));
+
+    uploadSessions.set(uploadId, {
+      uploadId,
+      originalName: fileName,
+      safeFilename,
+      expectedSize: fileSize,
+      totalChunks,
+      receivedChunks: 0,
+      receivedBytes: 0,
+      tmpPath,
+      createdAt: Date.now(),
+    });
+
+    res.json({ uploadId });
+  });
+
+  // Append individual <= 8 MB chunk to disk temp file
+  app.post('/api/admin/upload/chunk', requireAdminAuth, chunkUpload.single('chunk') as any, (req: AuthRequest, res: Response) => {
+    const uploadId = String(req.headers['x-upload-id'] || '').trim();
+    const chunkIndex = Number(req.headers['x-chunk-index']);
+    const file = req.file;
+
+    if (!uploadId || !file || !Number.isInteger(chunkIndex)) {
+      return res.status(400).json({ error: 'Missing upload chunk metadata or payload.' });
+    }
+
+    const session = uploadSessions.get(uploadId);
+    if (!session) {
+      return res.status(404).json({ error: 'Upload session not found or expired.' });
+    }
+
+    if (chunkIndex !== session.receivedChunks) {
+      return res.status(400).json({
+        error: `Unexpected chunk order (expected ${session.receivedChunks}, got ${chunkIndex}).`,
+      });
+    }
+
+    if (session.receivedBytes + file.size > MAX_UPLOAD_BYTES) {
+      fs.rmSync(session.tmpPath, { force: true });
+      uploadSessions.delete(uploadId);
+      return res.status(400).json({ error: 'Uploaded file exceeds the 3 GB limit.' });
+    }
+
+    fs.appendFileSync(session.tmpPath, file.buffer);
+    session.receivedChunks += 1;
+    session.receivedBytes += file.size;
+
+    res.json({
+      receivedChunks: session.receivedChunks,
+      totalChunks: session.totalChunks,
+      receivedBytes: session.receivedBytes,
+    });
+  });
+
+  // Finalize chunked upload into public/uploads
+  app.post('/api/admin/upload/complete', requireAdminAuth, express.json(), (req: AuthRequest, res: Response) => {
+    const uploadId = String(req.body?.uploadId || '').trim();
+    const session = uploadSessions.get(uploadId);
+    if (!session) {
+      return res.status(404).json({ error: 'Upload session not found.' });
+    }
+
+    try {
+      if (session.receivedChunks !== session.totalChunks) {
+        fs.rmSync(session.tmpPath, { force: true });
+        uploadSessions.delete(uploadId);
+        return res.status(400).json({ error: 'Upload incomplete: missing file chunks.' });
+      }
+
+      const finalPath = path.join(uploadsDir, session.safeFilename);
+      const stat = fs.statSync(session.tmpPath);
+      moveFileSafe(session.tmpPath, finalPath);
+      uploadSessions.delete(uploadId);
+
+      const sizeFormatted = formatBytes(stat.size);
+      db.logActivity('UPLOAD_FILE', `Uploaded: ${session.originalName} (${sizeFormatted})`, req.user?.username || 'admin');
+
+      res.json({
+        url: `/uploads/${session.safeFilename}`,
+        filename: session.safeFilename,
+        originalName: session.originalName,
+        size: sizeFormatted,
+        sizeBytes: stat.size,
+      });
+    } catch (err: any) {
+      fs.rmSync(session.tmpPath, { force: true });
+      uploadSessions.delete(uploadId);
+      res.status(500).json({ error: err?.message || 'Failed to finalize uploaded file.' });
+    }
+  });
+
+  app.post('/api/admin/upload', requireAdminAuth, upload.single('file') as any, (req: AuthRequest, res: Response) => {
+    if (!req.file) return res.status(400).json({ error: 'No file was selected for upload.' });
+    const fileUrl = `/uploads/${req.file.filename}`;
+    const sizeFormatted = formatBytes(req.file.size);
+    db.logActivity('UPLOAD_FILE', `Uploaded: ${req.file.originalname} (${sizeFormatted})`, req.user?.username || 'admin');
+    res.json({
+      url: fileUrl,
+      filename: req.file.filename,
+      originalName: req.file.originalname,
+      size: sizeFormatted,
+      sizeBytes: req.file.size,
+    });
+  });
+
+  app.use('/api/admin', (err: any, _req: Request, res: Response, _next: NextFunction) => {
+    if (err instanceof multer.MulterError) {
+      const msg = err.code === 'LIMIT_FILE_SIZE' ? 'File exceeds the 3 GB upload limit.' : err.message;
+      return res.status(400).json({ error: msg });
+    }
+    return res.status(500).json({ error: err?.message || 'Admin API error' });
+  });
+}

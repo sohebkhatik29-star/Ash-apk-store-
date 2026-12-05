@@ -1,641 +1,290 @@
-import crypto from 'node:crypto';
-import fs from 'node:fs';
-import path from 'node:path';
-import express, { Request, Response, NextFunction } from 'express';
-import multer from 'multer';
-import { getApp, getApps, initializeApp } from 'firebase-admin/app';
-import { getAuth } from 'firebase-admin/auth';
+import express, { Request, Response } from 'express';
+import path from 'path';
+import fs from 'fs';
+import { createServer as createViteServer } from 'vite';
+import dotenv from 'dotenv';
+import { db } from './server/db.js';
+import { comparePassword, generateToken, requireAdminAuth, AuthRequest } from './server/auth.js';
+import { initTelegramBot, getTelegramBot } from './server/telegramBot.js';
+import { setupAdminRoutes } from './server/adminRoutes.js';
 
-interface FirebaseAppletConfig {
-  projectId: string;
-  apiKey: string;
-  firestoreDatabaseId?: string;
+dotenv.config();
+
+const app = express();
+app.set('trust proxy', 1);
+const PORT = process.env.PORT ? parseInt(process.env.PORT, 10) : 3000;
+
+app.use(express.json({ limit: '10mb' }));
+app.use(express.urlencoded({ extended: true, limit: '10mb' }));
+
+const uploadsDir = path.join(process.cwd(), 'public', 'uploads');
+const legacyUploadsDir = path.join(process.cwd(), 'uploads');
+if (!fs.existsSync(uploadsDir)) {
+  fs.mkdirSync(uploadsDir, { recursive: true });
 }
 
-interface AuthenticatedRequest extends Request {
-  adminUid?: string;
-}
+function resolveUploadedFilePath(rawFilename: string): string | null {
+  const filename = path.basename(String(rawFilename || '').split('?')[0]);
+  if (!filename || filename === '.' || filename === '..') return null;
 
-interface UploadSession {
-  uploadId: string;
-  adminUid: string;
-  uploadType: 'icon' | 'screenshot' | 'apk';
-  ext: string;
-  expectedSize: number;
-  totalChunks: number;
-  receivedChunks: number;
-  receivedBytes: number;
-  tmpPath: string;
-  createdAt: number;
-}
-
-const MAX_APK_BYTES = 3 * 1024 * 1024 * 1024; // 3 GB
-const MAX_IMAGE_BYTES = 10 * 1024 * 1024; // 10 MB
-const MAX_CHUNK_BYTES = 10 * 1024 * 1024; // 10 MB per chunk
-
-const rootDir = process.cwd();
-const configPath = path.resolve(rootDir, 'firebase-applet-config.json');
-const firebaseConfig: FirebaseAppletConfig = JSON.parse(fs.readFileSync(configPath, 'utf-8'));
-
-const adminApp = getApps().length
-  ? getApp()
-  : initializeApp({ projectId: firebaseConfig.projectId });
-const adminAuth = getAuth(adminApp);
-
-const uploadsBaseDir = path.resolve(rootDir, 'uploads');
-const uploadsTmpDir = path.resolve(uploadsBaseDir, 'tmp');
-const uploadSubdirs = ['icons', 'screenshots', 'apks', 'tmp'] as const;
-for (const sub of uploadSubdirs) {
-  fs.mkdirSync(path.join(uploadsBaseDir, sub), { recursive: true });
-}
-
-// Clean up abandoned temp upload files on startup
-try {
-  for (const entry of fs.readdirSync(uploadsTmpDir)) {
-    const entryPath = path.resolve(uploadsTmpDir, entry);
-    if (entryPath.startsWith(uploadsTmpDir + path.sep)) {
-      fs.rmSync(entryPath, { force: true });
-    }
+  const primaryPath = path.resolve(uploadsDir, filename);
+  if (primaryPath.startsWith(uploadsDir + path.sep) && fs.existsSync(primaryPath)) {
+    const stat = fs.statSync(primaryPath);
+    if (stat.isFile()) return primaryPath;
   }
-} catch {
-  // ignore cleanup errors
-}
 
-const uploadSessions = new Map<string, UploadSession>();
-
-const DEFAULT_ADMIN_EMAILS = new Set(
-  [
-    'sohebkhatik29@gmail.com',
-    ...(process.env.ADMIN_EMAILS ? process.env.ADMIN_EMAILS.split(',').map((s) => s.trim().toLowerCase()) : []),
-  ].filter(Boolean)
-);
-
-function formatFileSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
-}
-
-function escapeXml(value: string): string {
-  return value
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&apos;');
-}
-
-function hasValidMagicBytes(buffer: Buffer, ext: string): boolean {
-  if (buffer.length < 12) return false;
-  if (ext === '.png') {
-    return buffer[0] === 0x89 && buffer[1] === 0x50 && buffer[2] === 0x4e && buffer[3] === 0x47;
+  const fallbackPath = path.resolve(legacyUploadsDir, filename);
+  if (fallbackPath.startsWith(legacyUploadsDir + path.sep) && fs.existsSync(fallbackPath)) {
+    const stat = fs.statSync(fallbackPath);
+    if (stat.isFile()) return fallbackPath;
   }
-  if (ext === '.jpg' || ext === '.jpeg') {
-    return buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff;
+
+  return null;
+}
+
+function sendUploadedPackageFile(req: Request, res: Response, filePath: string, downloadFilename?: string) {
+  const ext = path.extname(filePath).toLowerCase();
+  const requestedName = String(req.query.downloadName || '').trim();
+  const safeRequestedName =
+    requestedName && /^[a-zA-Z0-9._-]+$/.test(requestedName) ? requestedName : '';
+  const finalName = safeRequestedName || downloadFilename || path.basename(filePath);
+
+  if (['.apk', '.xapk', '.apks', '.zip', '.obb'].includes(ext)) {
+    res.setHeader('Content-Type', 'application/vnd.android.package-archive');
+    res.setHeader('Content-Disposition', `attachment; filename="${finalName}"`);
   }
-  if (ext === '.webp') {
-    return (
-      buffer.subarray(0, 4).toString('ascii') === 'RIFF' &&
-      buffer.subarray(8, 12).toString('ascii') === 'WEBP'
+  res.setHeader('Accept-Ranges', 'bytes');
+  res.setHeader('Cache-Control', 'public, max-age=86400');
+  return res.sendFile(filePath, { acceptRanges: true });
+}
+
+app.get('/uploads/:filename', (req: Request, res: Response) => {
+  const filePath = resolveUploadedFilePath(req.params.filename);
+  if (filePath) {
+    return sendUploadedPackageFile(req, res, filePath);
+  }
+  return res.status(404).send('Uploaded file not found');
+});
+
+app.use('/uploads', express.static(uploadsDir, { acceptRanges: true }));
+app.use('/uploads', express.static(legacyUploadsDir, { acceptRanges: true }));
+
+app.get('/api/check-upload', (req: Request, res: Response) => {
+  const rawUrl = String(req.query.url || '').trim();
+  const cleaned = rawUrl.split('?')[0];
+  if (!cleaned.startsWith('/uploads/') && !cleaned.startsWith('uploads/')) {
+    return res.json({ available: true });
+  }
+  const filePath = resolveUploadedFilePath(cleaned);
+  if (!filePath) {
+    return res.json({ available: false });
+  }
+  try {
+    const stat = fs.statSync(filePath);
+    return res.json({ available: stat.isFile() && stat.size > 0, sizeBytes: stat.size });
+  } catch {
+    return res.json({ available: false });
+  }
+});
+
+db.init();
+
+app.get('/api/settings', (_req: Request, res: Response) => {
+  res.json(db.getData().settings);
+});
+
+app.get('/api/banners', (_req: Request, res: Response) => {
+  const data = db.getData();
+  res.json(data.banners.filter((b: any) => b.active).sort((a: any, b: any) => a.order - b.order));
+});
+
+app.get('/api/categories', (_req: Request, res: Response) => {
+  const data = db.getData();
+  res.json(data.categories.sort((a: any, b: any) => a.order - b.order).map((cat: any) => ({
+    ...cat,
+    appCount: data.apps.filter((app: any) => app.status === 'published' && app.category.toLowerCase() === cat.name.toLowerCase()).length,
+  })));
+});
+
+app.get('/api/apps', (req: Request, res: Response) => {
+  const data = db.getData();
+  const type = req.query.type as string | undefined;
+  const category = req.query.category as string | undefined;
+  const search = req.query.search as string | undefined;
+  const sort = (req.query.sort as string) || 'newest';
+  const page = Math.max(1, parseInt(req.query.page as string, 10) || 1);
+  const limit = Math.max(1, Math.min(60, parseInt(req.query.limit as string, 10) || 16));
+  let results = data.apps.filter((app: any) => app.status === 'published');
+  if (type && type !== 'all') results = results.filter((app: any) => app.type === type);
+  if (category && category !== 'all') {
+    results = results.filter((app: any) =>
+      app.category.toLowerCase() === category.toLowerCase() ||
+      app.category.toLowerCase().replace(/[^a-z0-9]/g, '-') === category.toLowerCase()
     );
   }
-  if (ext === '.apk') {
-    // Valid APK packages are ZIP archives starting with PK\x03\x04
-    return buffer[0] === 0x50 && buffer[1] === 0x4b && buffer[2] === 0x03 && buffer[3] === 0x04;
+  if (search && search.trim()) {
+    const q = search.trim().toLowerCase();
+    results = results.filter((app: any) =>
+      app.title.toLowerCase().includes(q) ||
+      app.developer.toLowerCase().includes(q) ||
+      app.category.toLowerCase().includes(q)
+    );
   }
-  return false;
-}
+  if (sort === 'popular') results.sort((a: any, b: any) => b.downloads - a.downloads);
+  else if (sort === 'rating') results.sort((a: any, b: any) => b.rating - a.rating);
+  else results.sort((a: any, b: any) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+  const total = results.length;
+  const startIndex = (page - 1) * limit;
+  const items = results.slice(startIndex, startIndex + limit);
+  res.json({ items, total, page, totalPages: Math.ceil(total / limit), hasMore: startIndex + limit < total });
+});
 
-function readHeaderBytes(filePath: string, length = 12): Buffer {
-  const fd = fs.openSync(filePath, 'r');
+app.get('/api/apps/:slug', (req: Request, res: Response) => {
+  const data = db.getData();
+  const appItem = data.apps.find((a: any) => a.slug === req.params.slug || a.id === req.params.slug);
+  if (!appItem) return res.status(404).json({ error: 'App not found' });
+  appItem.views = (appItem.views || 0) + 1;
+  db.save();
+  const relatedApps = data.apps.filter((a: any) => a.id !== appItem.id && a.status === 'published' && (a.category.toLowerCase() === appItem.category.toLowerCase() || a.type === appItem.type)).slice(0, 8);
+  const moreFromDev = data.apps.filter((a: any) => a.id !== appItem.id && a.status === 'published' && a.developer.toLowerCase() === appItem.developer.toLowerCase()).slice(0, 4);
+  res.json({ app: appItem, relatedApps, moreFromDev });
+});
+
+app.get('/api/download/app/:slug/:linkId', (req: Request, res: Response) => {
+  const data = db.getData();
+  const { slug, linkId } = req.params;
+  const appItem = data.apps.find((a: any) => a.slug === slug || a.id === slug);
+  if (!appItem) return res.status(404).send('App not found');
+  const link = appItem.downloadLinks.find((l: any) => l.id === linkId) || appItem.downloadLinks[0];
+  if (!link) return res.status(404).send('Download link not configured');
+  appItem.downloads = (appItem.downloads || 0) + 1;
+  db.save();
+  const rawUrl = String(link.url || '').trim();
+  const cleanUrl = rawUrl.split('?')[0];
+  const extFromUrl = path.extname(cleanUrl).toLowerCase();
+  const packageExt = ['.apk', '.xapk', '.apks', '.zip', '.obb'].includes(extFromUrl) ? extFromUrl : '.apk';
+  const safeFilename = `${appItem.slug}-${String(link.version).replace(/[^a-z0-9.]/gi, '-')}${packageExt}`.toLowerCase();
+
+  if (cleanUrl.startsWith('/uploads/') || cleanUrl.startsWith('uploads/')) {
+    const filePath = resolveUploadedFilePath(cleanUrl);
+    if (filePath) {
+      return sendUploadedPackageFile(req, res, filePath, safeFilename);
+    }
+    return res.status(404).send(`Uploaded APK file for "${appItem.title}" was not found on server storage. Please re-upload it in Admin or use a persistent external link.`);
+  }
+  if (rawUrl && (rawUrl.startsWith('/api/download/telegram/') || rawUrl.startsWith('api/download/telegram/'))) {
+    const telegramPath = rawUrl.startsWith('/') ? rawUrl : `/${rawUrl}`;
+    return res.redirect(telegramPath);
+  }
+  if (rawUrl && (rawUrl.startsWith('http://') || rawUrl.startsWith('https://')) && !rawUrl.includes('example.com')) {
+    return res.redirect(rawUrl);
+  }
+  res.status(404).send(`Download file not available for "${appItem.title}". Large Telegram files (>20MB) need external CDN links.`);
+});
+
+app.post('/api/apps/:slug/download/:linkId', (req: Request, res: Response) => {
+  const data = db.getData();
+  const appItem = data.apps.find((a: any) => a.slug === req.params.slug || a.id === req.params.slug);
+  if (!appItem) return res.status(404).json({ error: 'App not found' });
+  const link = appItem.downloadLinks.find((l: any) => l.id === req.params.linkId);
+  if (!link) return res.status(404).json({ error: 'Download link not found' });
+  appItem.downloads = (appItem.downloads || 0) + 1;
+  db.save();
+  const fallbackUrl = `/api/download/app/${appItem.slug}/${link.id}`;
+  let resolvedUrl = fallbackUrl;
+  const u = (link.url || '').trim();
+  if ((u.startsWith('http://') || u.startsWith('https://')) && !u.includes('example.com')) resolvedUrl = u;
+  else if (u.startsWith('/api/download/') || u.startsWith('/uploads/')) resolvedUrl = u;
+  else if (u.startsWith('api/download/') || u.startsWith('uploads/')) resolvedUrl = `/${u}`;
+  res.json({ success: true, title: appItem.title, version: link.version, size: link.size, downloadUrl: resolvedUrl, directDownloadUrl: resolvedUrl, directFileName: `${appItem.slug}-${link.version}.apk`.toLowerCase(), note: link.note || '' });
+});
+
+app.get('/api/download/telegram/:fileId/:filename?', async (req: Request, res: Response) => {
+  const { fileId, filename } = req.params;
+  const bot = getTelegramBot();
+  const safeFilename = filename || `app-download-${Date.now()}.apk`;
+  if (!bot) return res.status(503).json({ error: 'Telegram Bot offline or token missing.' });
   try {
-    const buf = Buffer.alloc(length);
-    const bytesRead = fs.readSync(fd, buf, 0, length, 0);
-    return buf.subarray(0, bytesRead);
-  } finally {
-    fs.closeSync(fd);
+    const fileLink = await bot.getFileLink(fileId);
+    res.setHeader('Content-Disposition', `attachment; filename="${safeFilename}"`);
+    res.setHeader('Content-Type', 'application/vnd.android.package-archive');
+    return res.redirect(fileLink);
+  } catch (error: any) {
+    const msg = (error?.message || '').toLowerCase();
+    if (msg.includes('file is too big') || msg.includes('too large') || msg.includes('20')) {
+      return res.status(413).send('APK larger than Telegram Bot API limit (20 MB). Use external direct link in Admin.');
+    }
+    return res.status(500).json({ error: 'Failed to stream from Telegram.', details: error.message });
   }
-}
+});
 
-function computeFileSha256(filePath: string): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const hash = crypto.createHash('sha256');
-    const stream = fs.createReadStream(filePath);
-    stream.on('data', (chunk) => hash.update(chunk));
-    stream.on('end', () => resolve(hash.digest('hex')));
-    stream.on('error', reject);
+app.get('/api/news', (_req: Request, res: Response) => res.json(db.getData().news));
+app.get('/api/news/:slug', (req: Request, res: Response) => {
+  const article = db.getData().news.find((n: any) => n.slug === req.params.slug || n.id === req.params.slug);
+  if (!article) return res.status(404).json({ error: 'Article not found' });
+  article.views = (article.views || 0) + 1;
+  db.save();
+  res.json(article);
+});
+
+app.get('/api/comments/:appId', (req: Request, res: Response) => {
+  const comments = db.getData().comments.filter((c: any) => c.appId === req.params.appId).sort((a: any, b: any) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+  res.json(comments);
+});
+
+app.post('/api/admin/login', (req: Request, res: Response) => {
+  const { username, password } = req.body || {};
+  if (!username || !password) return res.status(400).json({ error: 'Username and password required' });
+  const data = db.getData();
+  const user = data.adminUsers.find((u: any) => u.username.toLowerCase() === String(username).trim().toLowerCase() || u.email.toLowerCase() === String(username).trim().toLowerCase());
+  if (!user || !comparePassword(String(password).trim(), user.passwordHash)) return res.status(401).json({ error: 'Invalid username or password' });
+  const token = generateToken({ id: user.id, username: user.username, role: user.role });
+  res.json({ token, user: { id: user.id, username: user.username, email: user.email, role: user.role } });
+});
+
+app.get('/api/admin/me', requireAdminAuth, (req: AuthRequest, res: Response) => {
+  const user = db.getData().adminUsers.find((u: any) => u.id === req.user?.id);
+  if (!user) return res.status(404).json({ error: 'User not found' });
+  res.json({ id: user.id, username: user.username, email: user.email, role: user.role });
+});
+
+app.get('/api/admin/stats', requireAdminAuth, (_req: AuthRequest, res: Response) => {
+  const data = db.getData();
+  res.json({
+    totalApps: data.apps.filter((a: any) => a.type === 'app').length,
+    totalGames: data.apps.filter((a: any) => a.type === 'game').length,
+    totalDownloads: data.apps.reduce((s: number, a: any) => s + (a.downloads || 0), 0),
+    totalViews: data.apps.reduce((s: number, a: any) => s + (a.views || 0), 0),
+    totalCategories: data.categories.length,
+    totalNews: data.news.length,
+    totalComments: data.comments.length,
+    recentUploads: data.apps.slice().sort((a: any, b: any) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()).slice(0, 6),
+    recentLogs: (data.activityLogs || []).slice(0, 10),
   });
-}
-
-function moveFileSafe(srcPath: string, destPath: string) {
-  try {
-    fs.renameSync(srcPath, destPath);
-  } catch {
-    fs.copyFileSync(srcPath, destPath);
-    fs.unlinkSync(srcPath);
-  }
-}
-
-function validateUploadMeta(uploadType: string, originalName: string, fileSize: number): { ext: string } | { error: string } {
-  if (uploadType !== 'icon' && uploadType !== 'screenshot' && uploadType !== 'apk') {
-    return { error: 'Invalid upload type specified.' };
-  }
-  const ext = path.extname(originalName || '').toLowerCase();
-  if (uploadType === 'apk') {
-    if (ext !== '.apk') {
-      return { error: 'Only authorized .apk package files are permitted for APK upload.' };
-    }
-    if (fileSize <= 0 || fileSize > MAX_APK_BYTES) {
-      return { error: 'APK file size must be between 1 byte and 3 GB.' };
-    }
-  } else {
-    const allowedImageExts = new Set(['.png', '.jpg', '.jpeg', '.webp']);
-    if (!allowedImageExts.has(ext)) {
-      return { error: 'Only PNG, JPG, JPEG, or WebP images are allowed.' };
-    }
-    if (fileSize <= 0 || fileSize > MAX_IMAGE_BYTES) {
-      return { error: 'Image file size must be between 1 byte and 10 MB.' };
-    }
-  }
-  return { ext };
-}
-
-const singleUpload = multer({
-  storage: multer.diskStorage({
-    destination: (_req, _file, cb) => cb(null, uploadsTmpDir),
-    filename: (_req, file, cb) => {
-      const ext = path.extname(file.originalname || '').toLowerCase().replace(/[^a-z0-9.]/g, '');
-      cb(null, `${crypto.randomUUID()}${ext}`);
-    },
-  }),
-  limits: {
-    fileSize: MAX_APK_BYTES,
-    files: 1,
-  },
 });
 
-const chunkUpload = multer({
-  storage: multer.memoryStorage(),
-  limits: {
-    fileSize: MAX_CHUNK_BYTES,
-    files: 1,
-  },
+app.get('/api/admin/apps', requireAdminAuth, (_req: AuthRequest, res: Response) => {
+  res.json(db.getData().apps.slice().sort((a: any, b: any) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()));
 });
 
-async function requireAdmin(req: AuthenticatedRequest, res: Response, next: NextFunction) {
-  try {
-    const authHeader = req.headers.authorization;
-    if (!authHeader || !authHeader.startsWith('Bearer ')) {
-      res.status(401).json({ error: 'Authentication required. Please sign in as an administrator.' });
-      return;
-    }
-    const token = authHeader.slice('Bearer '.length).trim();
-    if (!token) {
-      res.status(401).json({ error: 'Invalid authentication token.' });
-      return;
-    }
-    const decoded = await adminAuth.verifyIdToken(token);
-    const email = (decoded.email || '').toLowerCase();
-    if (!decoded.email_verified || !DEFAULT_ADMIN_EMAILS.has(email)) {
-      res.status(403).json({ error: 'Access denied. Verified administrator privileges required.' });
-      return;
-    }
-    req.adminUid = decoded.uid;
-    next();
-  } catch (err) {
-    console.error('Auth verification failed:', err instanceof Error ? err.message : err);
-    res.status(401).json({ error: 'Session expired or invalid token. Please sign in again.' });
-  }
-}
-
-async function fetchPublishedAppsForSitemap(): Promise<Array<{ slug: string; updatedAt?: string }>> {
-  try {
-    const dbId = firebaseConfig.firestoreDatabaseId || '(default)';
-    const endpoint = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
-      firebaseConfig.projectId
-    )}/databases/${encodeURIComponent(dbId)}/documents:runQuery?key=${encodeURIComponent(
-      firebaseConfig.apiKey
-    )}`;
-
-    const response = await fetch(endpoint, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        structuredQuery: {
-          from: [{ collectionId: 'apps' }],
-          where: {
-            fieldFilter: {
-              field: { fieldPath: 'publicationStatus' },
-              op: 'EQUAL',
-              value: { stringValue: 'published' },
-            },
-          },
-          limit: 500,
-        },
-      }),
-    });
-
-    if (!response.ok) return [];
-    const rows = (await response.json()) as Array<{
-      document?: {
-        fields?: {
-          slug?: { stringValue?: string };
-          updatedAt?: { timestampValue?: string };
-        };
-      };
-    }>;
-
-    const results: Array<{ slug: string; updatedAt?: string }> = [];
-    for (const row of rows) {
-      const slug = row.document?.fields?.slug?.stringValue;
-      if (slug && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)) {
-        results.push({
-          slug,
-          updatedAt: row.document?.fields?.updatedAt?.timestampValue,
-        });
-      }
-    }
-    return results;
-  } catch {
-    return [];
-  }
-}
-
-function getRequestOrigin(req: Request): string {
-  if (process.env.APP_URL && process.env.APP_URL !== 'MY_APP_URL') {
-    return process.env.APP_URL.replace(/\/+$/, '');
-  }
-  const proto = req.get('x-forwarded-proto') || req.protocol || 'https';
-  const host = req.get('x-forwarded-host') || req.get('host') || 'localhost:3000';
-  return `${proto}://${host}`;
-}
-
-async function finalizeUploadedFile(
-  tmpPath: string,
-  uploadType: 'icon' | 'screenshot' | 'apk',
-  ext: string,
-  actualSize: number
-) {
-  const header = readHeaderBytes(tmpPath, 12);
-  if (!hasValidMagicBytes(header, ext)) {
-    fs.rmSync(tmpPath, { force: true });
-    throw new Error(
-      uploadType === 'apk'
-        ? 'Invalid APK signature. File does not appear to be a valid Android package archive.'
-        : 'File contents do not match the declared image format.'
-    );
-  }
-
-  const folderMap = {
-    icon: 'icons',
-    screenshot: 'screenshots',
-    apk: 'apks',
-  } as const;
-  const targetSubdir = folderMap[uploadType];
-  const targetDir = path.resolve(uploadsBaseDir, targetSubdir);
-  const safeFileName = `${crypto.randomUUID()}${ext}`;
-  const resolvedTarget = path.resolve(targetDir, safeFileName);
-
-  if (!resolvedTarget.startsWith(targetDir + path.sep)) {
-    fs.rmSync(tmpPath, { force: true });
-    throw new Error('Invalid target path.');
-  }
-
-  const sha256Checksum = await computeFileSha256(tmpPath);
-  moveFileSafe(tmpPath, resolvedTarget);
-
-  return {
-    url: `/uploads/${targetSubdir}/${safeFileName}`,
-    sizeFormatted: formatFileSize(actualSize),
-    sizeBytes: actualSize,
-    sha256Checksum,
-    fileName: safeFileName,
-  };
-}
+// Full admin CRUD: create, update, delete apps + upload + categories + banners + settings
+setupAdminRoutes(app, uploadsDir);
 
 async function startServer() {
-  const app = express();
-  app.set('trust proxy', 1);
-
-  app.use((_req, res, next) => {
-    res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
-    next();
-  });
-
-  app.get('/api/health', (_req, res) => {
-    res.json({ ok: true, service: 'ash-store' });
-  });
-
-  // Chunked upload initialization (supports up to 500 MB APKs cleanly through proxies)
-  app.post('/api/upload/init', requireAdmin, express.json(), (req: AuthenticatedRequest, res) => {
-    const uploadType = String(req.body?.uploadType || '').trim();
-    const fileName = String(req.body?.fileName || '').trim();
-    const fileSize = Number(req.body?.fileSize || 0);
-    const totalChunks = Number(req.body?.totalChunks || 0);
-
-    const validated = validateUploadMeta(uploadType, fileName, fileSize);
-    if ('error' in validated) {
-      res.status(400).json({ error: validated.error });
-      return;
-    }
-
-    if (!Number.isInteger(totalChunks) || totalChunks < 1 || totalChunks > 2000) {
-      res.status(400).json({ error: 'Invalid chunk count for upload.' });
-      return;
-    }
-
-    const uploadId = crypto.randomUUID();
-    const tmpPath = path.resolve(uploadsTmpDir, `${uploadId}.part`);
-    if (!tmpPath.startsWith(uploadsTmpDir + path.sep)) {
-      res.status(400).json({ error: 'Invalid upload path.' });
-      return;
-    }
-
-    fs.writeFileSync(tmpPath, Buffer.alloc(0));
-    uploadSessions.set(uploadId, {
-      uploadId,
-      adminUid: req.adminUid || '',
-      uploadType: uploadType as 'icon' | 'screenshot' | 'apk',
-      ext: validated.ext,
-      expectedSize: fileSize,
-      totalChunks,
-      receivedChunks: 0,
-      receivedBytes: 0,
-      tmpPath,
-      createdAt: Date.now(),
-    });
-
-    res.json({ uploadId });
-  });
-
-  // Append individual <= 6 MB chunk to temp file
-  app.post(
-    '/api/upload/chunk',
-    requireAdmin,
-    chunkUpload.single('chunk'),
-    (req: AuthenticatedRequest, res) => {
-      const uploadId = String(req.headers['x-upload-id'] || '').trim();
-      const chunkIndex = Number(req.headers['x-chunk-index']);
-      const file = req.file;
-
-      if (!uploadId || !file || !Number.isInteger(chunkIndex)) {
-        res.status(400).json({ error: 'Missing chunk metadata or payload.' });
-        return;
-      }
-
-      const session = uploadSessions.get(uploadId);
-      if (!session || session.adminUid !== req.adminUid) {
-        res.status(404).json({ error: 'Upload session not found or unauthorized.' });
-        return;
-      }
-
-      if (chunkIndex !== session.receivedChunks) {
-        res.status(400).json({
-          error: `Unexpected chunk order (expected ${session.receivedChunks}, got ${chunkIndex}).`,
-        });
-        return;
-      }
-
-      const maxAllowed = session.uploadType === 'apk' ? MAX_APK_BYTES : MAX_IMAGE_BYTES;
-      if (session.receivedBytes + file.size > maxAllowed) {
-        fs.rmSync(session.tmpPath, { force: true });
-        uploadSessions.delete(uploadId);
-        res.status(400).json({ error: 'Uploaded file exceeds maximum permitted size.' });
-        return;
-      }
-
-      fs.appendFileSync(session.tmpPath, file.buffer);
-      session.receivedChunks += 1;
-      session.receivedBytes += file.size;
-
-      res.json({
-        receivedChunks: session.receivedChunks,
-        totalChunks: session.totalChunks,
-        receivedBytes: session.receivedBytes,
-      });
-    }
-  );
-
-  // Finalize chunked upload, verify magic signature + SHA-256, publish to /uploads
-  app.post('/api/upload/complete', requireAdmin, express.json(), async (req: AuthenticatedRequest, res) => {
-    const uploadId = String(req.body?.uploadId || '').trim();
-    const session = uploadSessions.get(uploadId);
-
-    if (!session || session.adminUid !== req.adminUid) {
-      res.status(404).json({ error: 'Upload session not found or unauthorized.' });
-      return;
-    }
-
-    try {
-      if (session.receivedChunks !== session.totalChunks) {
-        fs.rmSync(session.tmpPath, { force: true });
-        uploadSessions.delete(uploadId);
-        res.status(400).json({ error: 'Upload incomplete: missing file chunks.' });
-        return;
-      }
-
-      const stat = fs.statSync(session.tmpPath);
-      const result = await finalizeUploadedFile(
-        session.tmpPath,
-        session.uploadType,
-        session.ext,
-        stat.size
-      );
-      uploadSessions.delete(uploadId);
-      res.json(result);
-    } catch (err) {
-      fs.rmSync(session.tmpPath, { force: true });
-      uploadSessions.delete(uploadId);
-      res.status(400).json({
-        error: err instanceof Error ? err.message : 'Failed to finalize uploaded file.',
-      });
-    }
-  });
-
-  // Single-request upload fallback (streamed to disk via multer.diskStorage)
-  app.post('/api/upload', requireAdmin, singleUpload.single('file'), async (req, res) => {
-    const file = req.file;
-    try {
-      const uploadType = String(req.body?.uploadType || '').trim();
-      if (!file) {
-        res.status(400).json({ error: 'No file selected for upload.' });
-        return;
-      }
-
-      const validated = validateUploadMeta(uploadType, file.originalname, file.size);
-      if ('error' in validated) {
-        fs.rmSync(file.path, { force: true });
-        res.status(400).json({ error: validated.error });
-        return;
-      }
-
-      const result = await finalizeUploadedFile(
-        file.path,
-        uploadType as 'icon' | 'screenshot' | 'apk',
-        validated.ext,
-        file.size
-      );
-      res.json(result);
-    } catch (err) {
-      if (file?.path) fs.rmSync(file.path, { force: true });
-      res.status(400).json({
-        error: err instanceof Error ? err.message : 'Failed to process uploaded file.',
-      });
-    }
-  });
-
-  app.get('/api/check-local-file', (req, res) => {
-    const rawUrl = String(req.query.url || '');
-    let relPath = '';
-    if (rawUrl.startsWith('/uploads/')) {
-      relPath = rawUrl.slice('/uploads/'.length);
-    } else {
-      try {
-        const parsed = new URL(rawUrl);
-        if (parsed.pathname.startsWith('/uploads/')) {
-          relPath = parsed.pathname.slice('/uploads/'.length);
-        }
-      } catch {
-        res.json({ available: false });
-        return;
-      }
-    }
-
-    if (!relPath) {
-      res.json({ available: false });
-      return;
-    }
-
-    const resolved = path.resolve(uploadsBaseDir, relPath);
-    if (!resolved.startsWith(uploadsBaseDir + path.sep)) {
-      res.json({ available: false });
-      return;
-    }
-    try {
-      const stat = fs.statSync(resolved);
-      res.json({ available: stat.isFile() && stat.size > 0, sizeBytes: stat.size });
-    } catch {
-      res.json({ available: false });
-    }
-  });
-
-  // Serve uploaded icons, screenshots, and APKs with Range resume & clean APK filename
-  app.use(
-    '/uploads',
-    (req, res, next) => {
-      const cleaned = req.path.replace(/^\/+/, '');
-      if (cleaned.startsWith('tmp/') || cleaned === 'tmp') {
-        res.status(403).end('Forbidden');
-        return;
-      }
-      const resolved = path.resolve(uploadsBaseDir, cleaned);
-      if (!resolved.startsWith(uploadsBaseDir + path.sep)) {
-        res.status(403).end('Forbidden');
-        return;
-      }
-      if (resolved.toLowerCase().endsWith('.apk')) {
-        const rawDownloadName = String(req.query.downloadName || '').trim();
-        const safeDownloadName =
-          rawDownloadName && /^[a-zA-Z0-9._-]+$/.test(rawDownloadName) && rawDownloadName.toLowerCase().endsWith('.apk')
-            ? rawDownloadName
-            : path.basename(resolved);
-        res.setHeader('Content-Type', 'application/vnd.android.package-archive');
-        res.setHeader('Content-Disposition', `attachment; filename="${safeDownloadName}"`);
-        res.setHeader('Cache-Control', 'public, max-age=31536000');
-      }
-      next();
-    },
-    express.static(uploadsBaseDir, {
-      fallthrough: false,
-      acceptRanges: true,
-    })
-  );
-
-  app.use('/uploads', (_err: unknown, _req: Request, res: Response, _next: NextFunction) => {
-    res.status(404).json({ error: 'Requested file not found.' });
-  });
-
-  app.get('/robots.txt', (req, res) => {
-    const origin = getRequestOrigin(req);
-    res.type('text/plain');
-    res.send(
-      `User-agent: *\nAllow: /\nDisallow: /admin\nDisallow: /admin/\n\nSitemap: ${origin}/sitemap.xml\n`
-    );
-  });
-
-  app.get('/sitemap.xml', async (req, res) => {
-    const origin = getRequestOrigin(req);
-    const staticPaths = [
-      { loc: '/', changefreq: 'daily', priority: '1.0' },
-      { loc: '/apps', changefreq: 'daily', priority: '0.9' },
-      { loc: '/categories', changefreq: 'weekly', priority: '0.8' },
-      { loc: '/about', changefreq: 'monthly', priority: '0.5' },
-      { loc: '/contact', changefreq: 'monthly', priority: '0.5' },
-      { loc: '/privacy', changefreq: 'yearly', priority: '0.3' },
-      { loc: '/terms', changefreq: 'yearly', priority: '0.3' },
-      { loc: '/disclaimer', changefreq: 'yearly', priority: '0.3' },
-    ];
-    const publishedApps = await fetchPublishedAppsForSitemap();
-
-    const urlsXml = [
-      ...staticPaths.map(
-        (p) =>
-          `  <url>\n    <loc>${escapeXml(`${origin}${p.loc}`)}</loc>\n    <changefreq>${p.changefreq}</changefreq>\n    <priority>${p.priority}</priority>\n  </url>`
-      ),
-      ...publishedApps.map((a) => {
-        const lastmod = a.updatedAt ? `\n    <lastmod>${escapeXml(a.updatedAt.slice(0, 10))}</lastmod>` : '';
-        return `  <url>\n    <loc>${escapeXml(`${origin}/apps/${a.slug}`)}</loc>${lastmod}\n    <changefreq>weekly</changefreq>\n    <priority>0.85</priority>\n  </url>`;
-      }),
-    ].join('\n');
-
-    res.type('application/xml');
-    res.send(
-      `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urlsXml}\n</urlset>\n`
-    );
-  });
-
   if (process.env.NODE_ENV !== 'production') {
-    const { createServer: createViteServer } = await import('vite');
-    const vite = await createViteServer({
-      server: { middlewareMode: true },
-      appType: 'spa',
-    });
+    const vite = await createViteServer({ server: { middlewareMode: true }, appType: 'spa' });
     app.use(vite.middlewares);
   } else {
-    const distDir = path.resolve(rootDir, 'dist');
-    app.use(express.static(distDir));
-    app.get('*', (_req, res) => {
-      res.sendFile(path.join(distDir, 'index.html'));
+    const distPath = path.join(process.cwd(), 'dist');
+    app.use(express.static(distPath));
+    app.get('*', (_req: Request, res: Response) => {
+      res.sendFile(path.join(distPath, 'index.html'));
     });
   }
-
-  // Ensure Multer / upload errors always return clean JSON instead of HTML
-  app.use((err: unknown, req: Request, res: Response, next: NextFunction) => {
-    if (req.path.startsWith('/api/')) {
-      if (err instanceof multer.MulterError) {
-        const message =
-          err.code === 'LIMIT_FILE_SIZE'
-            ? 'File exceeds the maximum allowed upload size.'
-            : err.message;
-        res.status(400).json({ error: message });
-        return;
-      }
-      const message = err instanceof Error ? err.message : 'Unexpected server error.';
-      res.status(500).json({ error: message });
-      return;
-    }
-    next(err);
-  });
-
-  const port = Number(process.env.PORT) || 3000;
-  app.listen(port, '0.0.0.0', () => {
-    console.log(`ASH STORE server listening on http://0.0.0.0:${port}`);
+  app.listen(PORT, '0.0.0.0', () => {
+    console.log(`[AshApk] Server running on http://0.0.0.0:${PORT}`);
+    initTelegramBot();
   });
 }
 
-startServer().catch((err) => {
-  console.error('Failed to start ASH STORE server:', err);
-  process.exit(1);
-});
+startServer();
