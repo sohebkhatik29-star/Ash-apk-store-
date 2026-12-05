@@ -43,7 +43,6 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigateHome, onSelectAp
   const [telegramAdminIdInput, setTelegramAdminIdInput] = useState('5566977478');
   const [telegramApiIdInput, setTelegramApiIdInput] = useState('');
   const [telegramApiHashInput, setTelegramApiHashInput] = useState('');
-  const [gofileTokenInput, setGofileTokenInput] = useState('');
   const [botLoading, setBotLoading] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<{ type: string; id: string; title: string } | null>(null);
   const [deleteLoading, setDeleteLoading] = useState(false);
@@ -85,7 +84,6 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigateHome, onSelectAp
       setTelegramAdminIdInput(setsData.telegramAdminChatId || '5566977478');
       setTelegramApiIdInput(setsData.telegramApiId || '');
       setTelegramApiHashInput(setsData.telegramApiHash || '');
-      setGofileTokenInput(setsData.gofileToken || '');
       adminGetTelegramBotStatus().then(setBotStatus).catch(() => {});
     } catch (err) {
       console.error(err);
@@ -410,10 +408,6 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigateHome, onSelectAp
                 <input value={telegramApiHashInput} onChange={(e) => setTelegramApiHashInput(e.target.value)} placeholder="abcdef123456..." className="w-full p-3 rounded-xl border border-slate-200" />
               </div>
             </div>
-            <div>
-              <label className="block text-sm font-bold text-slate-700 mb-1">GoFile API Token (Optional)</label>
-              <input value={gofileTokenInput} onChange={(e) => setGofileTokenInput(e.target.value)} placeholder="Optional GoFile account token" className="w-full p-3 rounded-xl border border-slate-200" />
-            </div>
             <button
               disabled={botLoading}
               onClick={async () => {
@@ -425,7 +419,6 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigateHome, onSelectAp
                     telegramAdminChatId: telegramAdminIdInput || '5566977478',
                     telegramApiId: telegramApiIdInput,
                     telegramApiHash: telegramApiHashInput,
-                    gofileToken: gofileTokenInput,
                   });
                   const st = await adminRestartTelegramBot();
                   setBotStatus(st);
@@ -442,7 +435,7 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigateHome, onSelectAp
               {botLoading ? '...' : 'Save & Connect'}
             </button>
             <p className="text-xs text-slate-500">
-              Admin ID <strong>5566977478</strong> locked by default. Add API ID + API Hash (free from my.telegram.org) so bot auto-downloads APKs larger than 20 MB (up to 2 GB+) directly from Telegram and uploads to GoFile + Website!
+              Admin ID <strong>5566977478</strong> locked by default. Add API ID + API Hash (or set TELEGRAM_BOT_TOKEN, TELEGRAM_API_ID, TELEGRAM_API_HASH in server env) so the bot auto-downloads APKs up to 2 GB+ directly onto your website!
             </p>
           </div>
         )}

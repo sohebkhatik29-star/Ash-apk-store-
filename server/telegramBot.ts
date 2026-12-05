@@ -44,7 +44,6 @@ interface UploadWizardSession {
   fileSizeStr: string;
   fileSizeBytes: number;
   localUploadUrl: string;
-  gofileUrl: string;
   externalUrl: string;
   title: string;
   developer: string;
@@ -261,88 +260,6 @@ async function downloadImageFromTelegram(bot: any, fileId: string, prefix: strin
   }
 }
 
-async function uploadFileToGoFile(
-  filePath: string,
-  originalName: string,
-  totalBytes: number,
-  onProgress?: (uploaded: number, total: number, speedBps: number) => void
-): Promise<string | null> {
-  return new Promise((resolve) => {
-    try {
-      const settings = db.getData().settings;
-      const gofileToken = (process.env.GOFILE_TOKEN || settings.gofileToken || '').trim();
-      const boundary = `----AshApkForm${crypto.randomBytes(12).toString('hex')}`;
-      const safeFileName = originalName.replace(/"/g, '_');
-
-      let preBody = '';
-      if (gofileToken) {
-        preBody += `--${boundary}\r\nContent-Disposition: form-data; name="token"\r\n\r\n${gofileToken}\r\n`;
-      }
-      preBody += `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="${safeFileName}"\r\nContent-Type: application/vnd.android.package-archive\r\n\r\n`;
-      const postBody = `\r\n--${boundary}--\r\n`;
-
-      const preBuf = Buffer.from(preBody, 'utf8');
-      const postBuf = Buffer.from(postBody, 'utf8');
-      const contentLength = preBuf.length + totalBytes + postBuf.length;
-
-      const req = https.request(
-        {
-          hostname: 'upload.gofile.io',
-          path: '/uploadfile',
-          method: 'POST',
-          headers: {
-            'Content-Type': `multipart/form-data; boundary=${boundary}`,
-            'Content-Length': contentLength,
-          },
-        },
-        (res) => {
-          let raw = '';
-          res.on('data', (d) => (raw += d.toString()));
-          res.on('end', () => {
-            try {
-              const json = JSON.parse(raw);
-              if (json?.status === 'ok' && json?.data?.downloadPage) {
-                resolve(String(json.data.downloadPage));
-              } else {
-                resolve(null);
-              }
-            } catch {
-              resolve(null);
-            }
-          });
-        }
-      );
-
-      req.on('error', () => resolve(null));
-      req.setTimeout(10 * 60 * 1000, () => {
-        req.destroy();
-        resolve(null);
-      });
-
-      req.write(preBuf);
-      const startTime = Date.now();
-      let sent = 0;
-      const stream = fs.createReadStream(filePath, { highWaterMark: 256 * 1024 });
-      stream.on('data', (chunk: Buffer) => {
-        sent += chunk.length;
-        const elapsed = Math.max(0.1, (Date.now() - startTime) / 1000);
-        onProgress?.(sent, totalBytes, sent / elapsed);
-      });
-      stream.on('end', () => {
-        req.write(postBuf);
-        req.end();
-      });
-      stream.on('error', () => {
-        req.destroy();
-        resolve(null);
-      });
-      stream.pipe(req, { end: false });
-    } catch {
-      resolve(null);
-    }
-  });
-}
-
 export function initTelegramBot(): { success: boolean; message: string; botUser?: string } {
   const settings = db.getData().settings;
   const token = (process.env.TELEGRAM_BOT_TOKEN || settings.telegramBotToken || '').trim();
@@ -367,6 +284,12 @@ export function initTelegramBot(): { success: boolean; message: string; botUser?
       } catch {}
     }
     const bot = new TelegramBot(token, { polling: true });
+    bot.on('polling_error', (err: any) => {
+      const msg = String(err?.message || err || '');
+      if (!msg.includes('409 Conflict')) {
+        console.error('[AshApk] Telegram polling error:', msg);
+      }
+    });
     botInstance = bot;
     currentBotToken = token;
     setupBotHandlers(bot, token);
@@ -594,7 +517,7 @@ function promptNextStep(bot: any, chatId: number, session: UploadWizardSession) 
     case 'EXTERNAL_URL':
       return bot.sendMessage(
         chatId,
-        `🔗 *Download Link Required*\nYeh APK (${session.fileSizeStr}) server par auto-download nahi ho paya. Kripya GoFile / MediaFire / Direct download link paste karein:`,
+        `🔗 *Download Link Required*\nYeh APK (${session.fileSizeStr}) server par auto-download nahi ho paya. Kripya Direct download link paste karein:`,
         {
           parse_mode: 'Markdown',
           reply_markup: {
@@ -609,7 +532,7 @@ function promptNextStep(bot: any, chatId: number, session: UploadWizardSession) 
 }
 
 function advanceAfterStatus(bot: any, chatId: number, session: UploadWizardSession) {
-  if (!session.localUploadUrl && !session.gofileUrl && !session.externalUrl) {
+  if (!session.localUploadUrl && !session.externalUrl) {
     session.step = 'EXTERNAL_URL';
   } else {
     session.step = 'CONFIRM';
@@ -630,8 +553,7 @@ function showConfirmationReview(bot: any, chatId: number, session: UploadWizardS
     `⚡ *MOD:* ${session.modFeatures || 'Official'}`,
     `🖼️ *Icon:* ${session.icon ? '✅ Added' : '❌ None'} | 🎨 *Banner:* ${session.banner ? '✅ Added' : '❌ None'}`,
     `📸 *Screenshots:* ${session.screenshots.length}`,
-    `🌐 *Website File:* ${session.localUploadUrl ? '✅ Uploaded' : '—'}`,
-    `☁️ *GoFile Mirror:* ${session.gofileUrl ? session.gofileUrl : session.externalUrl || '—'}`,
+    `🌐 *Website File:* ${session.localUploadUrl ? '✅ Uploaded on Website' : session.externalUrl || '—'}`,
     `📢 *Status:* ${session.status.toUpperCase()}`,
   ].join('\n');
 
@@ -757,7 +679,6 @@ function setupBotHandlers(bot: any, botToken: string) {
       fileSizeStr: sizeFormatted,
       fileSizeBytes: fileSize,
       localUploadUrl: '',
-      gofileUrl: '',
       externalUrl: '',
       title: guessedTitle,
       developer: 'AshApk Verified',
@@ -799,15 +720,21 @@ function setupBotHandlers(bot: any, botToken: string) {
       if (fileSize <= TELEGRAM_BOT_MAX_DOWNLOAD) {
         const fileLink: string = await bot.getFileLink(doc.file_id);
         downloadedOk = await downloadViaUrlToFile(fileLink, destPath, fileSize, (done, total, speed) => {
-          void updateProgressCard('⬇️ *DOWNLOADING...*', done, total, speed);
+          void updateProgressCard('⬇️ *UPLOADING TO WEBSITE...*', done, total, speed);
         });
       } else {
-        // First try MTProto client if TELEGRAM_API_ID + HASH are configured (supports 2GB+)
+        // Use MTProto client when TELEGRAM_API_ID + HASH are configured (supports 2GB+ directly to website)
         const client = await ensureMtprotoClient(botToken);
         if (client) {
           const dlStart = Date.now();
           try {
-            const messages = await client.getMessages(chatId, { ids: [msg.message_id] });
+            let messages = await client
+              .getMessages(undefined as any, { ids: [msg.message_id] })
+              .catch(() => [] as any[]);
+            if (!messages?.[0]?.media) {
+              const targetPeer = msg.chat?.username || chatId;
+              messages = await client.getMessages(targetPeer, { ids: [msg.message_id] }).catch(() => [] as any[]);
+            }
             const tgMsg = messages?.[0];
             if (tgMsg?.media) {
               await client.downloadMedia(tgMsg, {
@@ -816,7 +743,7 @@ function setupBotHandlers(bot: any, botToken: string) {
                   const recNum = Number(received || 0);
                   const totNum = Number(total || fileSize || 1);
                   const elapsed = Math.max(0.1, (Date.now() - dlStart) / 1000);
-                  void updateProgressCard('⬇️ *DOWNLOADING...*', recNum, totNum, recNum / elapsed);
+                  void updateProgressCard('⬇️ *UPLOADING TO WEBSITE...*', recNum, totNum, recNum / elapsed);
                 },
               });
               downloadedOk = fs.existsSync(destPath) && fs.statSync(destPath).size > 0;
@@ -830,7 +757,7 @@ function setupBotHandlers(bot: any, botToken: string) {
           try {
             const fileLink: string = await bot.getFileLink(doc.file_id);
             downloadedOk = await downloadViaUrlToFile(fileLink, destPath, fileSize, (done, total, speed) => {
-              void updateProgressCard('⬇️ *DOWNLOADING...*', done, total, speed);
+              void updateProgressCard('⬇️ *UPLOADING TO WEBSITE...*', done, total, speed);
             });
           } catch {
             downloadedOk = false;
@@ -844,28 +771,12 @@ function setupBotHandlers(bot: any, botToken: string) {
         session.fileSizeStr = formatBytes(actualSize);
         session.localUploadUrl = `/uploads/${safeFileName}`;
 
-        await safeEditMessage(
-          bot,
-          chatId,
-          statusMsg.message_id,
-          `⬆️ *UPLOADING...*\n━━━━━━━━━━━━━━━━━━\n📁 File: \`${fileName}\`\n📦 Size: ${session.fileSizeStr}\n🔄 Status: Uploading to GoFile & Website...`,
-          { parse_mode: 'Markdown' }
-        );
-
-        lastUiUpdate = 0;
-        const gofilePage = await uploadFileToGoFile(destPath, fileName, actualSize, (uploaded, total, speed) => {
-          void updateProgressCard('⬆️ *UPLOADING TO GOFILE...*', uploaded, total, speed);
-        });
-        if (gofilePage) {
-          session.gofileUrl = gofilePage;
-        }
-
         const siteDirectLink = `${getSiteOrigin()}${session.localUploadUrl}`;
         await safeEditMessage(
           bot,
           chatId,
           statusMsg.message_id,
-          `✅ *UPLOAD COMPLETE!*\n━━━━━━━━━━━━━━━━━━\n📁 File: \`${fileName}\`\n📦 Size: ${session.fileSizeStr}\n🌐 Server Link: ${siteDirectLink}\n☁️ GoFile: ${session.gofileUrl || 'Saved on Website Server'}\n\nAb ek-ek karke App ki details bhejein 👇`,
+          `✅ *WEBSITE UPLOAD COMPLETE!*\n━━━━━━━━━━━━━━━━━━\n📁 File: \`${fileName}\`\n📦 Size: ${session.fileSizeStr}\n🌐 Website Link: ${siteDirectLink}\n\nAb ek-ek karke App ki details bhejein 👇`,
           { parse_mode: 'Markdown', disable_web_page_preview: true }
         );
       } else {
@@ -873,7 +784,7 @@ function setupBotHandlers(bot: any, botToken: string) {
           bot,
           chatId,
           statusMsg.message_id,
-          `⚠️ *File > 20 MB (${sizeFormatted})*\n━━━━━━━━━━━━━━━━━━\nStandard Bot API 20 MB se badi file direct download nahi kar sakta jab tak *Admin → Bot* me \`API ID\` & \`API Hash\` (my.telegram.org) add na ho.\n\nKoi baat nahi—pehle App ki saari details bhejein, aakhir me direct GoFile/MediaFire link paste kar dena 👇`,
+          `⚠️ *File > 20 MB (${sizeFormatted})*\n━━━━━━━━━━━━━━━━━━\nStandard Bot API 20 MB se badi file direct download nahi kar sakta jab tak *API ID & API Hash* set na ho.\n\nKoi baat nahi—pehle App ki saari details bhejein, aakhir me direct download link paste kar dena 👇`,
           { parse_mode: 'Markdown' }
         );
       }
@@ -1126,25 +1037,14 @@ async function publishAppToWebsite(bot: any, chatId: number, session: UploadWiza
         title: `DOWNLOAD APK ${session.version}`,
         version: session.version,
         type: session.modFeatures ? 'Mod' : 'Official',
-        tag: 'FAST SERVER',
+        tag: 'RECOMMENDED',
         size: session.fileSizeStr,
         url: session.localUploadUrl,
       });
     }
-    if (session.gofileUrl) {
-      links.push({
-        id: `dl_${Date.now()}_2`,
-        title: `GOFILE CLOUD MIRROR ${session.version}`,
-        version: session.version,
-        type: session.modFeatures ? 'Mod' : 'Official',
-        tag: 'MIRROR',
-        size: session.fileSizeStr,
-        url: session.gofileUrl,
-      });
-    }
     if (session.externalUrl) {
       links.push({
-        id: `dl_${Date.now()}_3`,
+        id: `dl_${Date.now()}_2`,
         title: `DIRECT DOWNLOAD ${session.version}`,
         version: session.version,
         type: session.modFeatures ? 'Mod' : 'Official',

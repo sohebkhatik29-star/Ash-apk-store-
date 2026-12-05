@@ -90,7 +90,15 @@ app.get('/api/check-upload', (req: Request, res: Response) => {
 db.init();
 
 app.get('/api/settings', (_req: Request, res: Response) => {
-  res.json(db.getData().settings);
+  const {
+    telegramBotToken: _bt,
+    telegramApiId: _aid,
+    telegramApiHash: _ah,
+    telegramAdminChatId: _ac,
+    gofileToken: _gt,
+    ...publicSettings
+  } = db.getData().settings;
+  res.json(publicSettings);
 });
 
 app.get('/api/banners', (_req: Request, res: Response) => {
