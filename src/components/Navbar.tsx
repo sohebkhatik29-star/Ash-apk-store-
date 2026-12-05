@@ -1,122 +1,134 @@
-import React from 'react';
-import { Menu, Search, Share2 } from 'lucide-react';
-import { SiteSettings } from '../types.js';
-import { useLanguage } from '../lib/i18n.js';
-import { AshApkLogo } from './AshApkLogo.js';
+import { useState } from 'react';
+import { Menu, Search, Shield, X } from 'lucide-react';
+import { Link, useRouter } from '../lib/router';
+import { useStore } from '../context/StoreContext';
+import { SearchBar } from './SearchBar';
 
-interface NavbarProps {
-  settings?: SiteSettings | null;
-  onOpenDrawer: () => void;
-  onOpenSearch: () => void;
-  onNavigate: (view: string, param?: string) => void;
-  currentView: string;
-  isDark?: boolean;
-  darkMode?: boolean;
-  onToggleTheme?: () => void;
-  onToggleDarkMode?: () => void;
-}
-
-export const Navbar: React.FC<NavbarProps> = ({
-  settings,
-  onOpenDrawer,
-  onOpenSearch,
-  onNavigate,
-  currentView,
-}) => {
-  const [copied, setCopied] = React.useState(false);
-  const { t } = useLanguage();
-
-  const handleShare = () => {
-    if (navigator.share) {
-      navigator.share({
-        title: settings?.siteName || 'AshApk',
-        text: settings?.description || 'Fast, safe, and free APK and Game downloads.',
-        url: window.location.href,
-      }).catch(() => {});
-    } else {
-      navigator.clipboard.writeText(window.location.href);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    }
-  };
+export function Navbar() {
+  const { pathname } = useRouter();
+  const { isAdmin } = useStore();
+  const [mobileOpen, setMobileOpen] = useState(false);
+  const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
 
   const navItems = [
-    { id: 'home', label: t('navHome') },
-    { id: 'apps', label: t('navApps') },
-    { id: 'games', label: t('navGames') },
-    { id: 'news', label: t('navNews') },
-    { id: 'browse', label: t('navCategories') },
+    { label: 'Home', to: '/' },
+    { label: 'All Apps', to: '/apps' },
+    { label: 'Categories', to: '/categories' },
+    { label: 'About', to: '/about' },
   ];
 
   return (
-    <header className="sticky top-0 z-40 w-full bg-white/95 backdrop-blur border-b border-slate-200/80 transition-colors">
-      <div className="max-w-7xl mx-auto px-3 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2 sm:gap-4">
-          <button
-            id="btn-open-drawer"
-            onClick={onOpenDrawer}
-            aria-label="Open menu"
-            className="p-2 -ml-1 text-slate-700 hover:text-emerald-600 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer"
-          >
-            <Menu className="w-6 h-6" />
-          </button>
+    <header className="sticky top-0 z-40 bg-white/95 backdrop-blur-sm border-b border-slate-200">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4 lg:gap-8">
+        <Link
+          to="/"
+          className="inline-flex items-center gap-2.5 text-lg font-display font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0"
+        >
+          <span className="w-8 h-8 rounded-lg bg-teal-700 text-white flex items-center justify-center font-display font-extrabold text-sm">
+            A
+          </span>
+          ASH STORE
+        </Link>
 
-          <button
-            id="brand-logo-btn"
-            onClick={() => onNavigate('home')}
-            className="flex items-center group text-left cursor-pointer"
-          >
-            <AshApkLogo size="md" />
-          </button>
-        </div>
-
-        <nav className="hidden md:flex items-center gap-1 lg:gap-2">
-          {navItems.map((nav) => {
-            const isActive = currentView === nav.id;
+        <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-600">
+          {navItems.map((item) => {
+            const active =
+              item.to === '/' ? pathname === '/' : pathname.startsWith(item.to);
             return (
-              <button
-                key={nav.id}
-                id={`nav-link-${nav.id}`}
-                onClick={() => onNavigate(nav.id)}
-                className={`px-3 py-1.5 text-sm font-semibold rounded-md transition-colors cursor-pointer ${
-                  isActive
-                    ? 'text-emerald-600 bg-emerald-50'
-                    : 'text-slate-600 hover:text-emerald-600 hover:bg-slate-100'
+              <Link
+                key={item.to}
+                to={item.to}
+                className={`whitespace-nowrap shrink-0 py-1 transition-colors border-b-2 ${
+                  active
+                    ? 'text-teal-700 border-teal-700'
+                    : 'border-transparent hover:text-slate-900'
                 }`}
               >
-                {nav.label}
-              </button>
+                {item.label}
+              </Link>
             );
           })}
         </nav>
 
-        <div className="flex items-center gap-1 sm:gap-2">
+        <div className="hidden lg:block flex-1 max-w-sm">
+          <SearchBar placeholder="Search apps (e.g. Story TV)..." />
+        </div>
+
+        <div className="flex items-center gap-2 shrink-0">
           <button
-            id="btn-search-trigger"
-            onClick={onOpenSearch}
-            aria-label="Search apps and games"
-            className="flex items-center gap-2 px-2.5 sm:px-3 py-1.5 text-slate-500 bg-slate-100 hover:bg-slate-200 rounded-full text-xs sm:text-sm font-medium transition-colors cursor-pointer"
+            type="button"
+            onClick={() => {
+              setMobileSearchOpen((prev) => !prev);
+              setMobileOpen(false);
+            }}
+            aria-label="Toggle search"
+            className="lg:hidden p-2.5 rounded-lg text-slate-600 hover:bg-slate-100 transition-colors cursor-pointer"
           >
-            <Search className="w-4 h-4 text-emerald-600" />
-            <span className="hidden sm:inline">{t('searchPlaceholder')}</span>
+            <Search className="w-5 h-5" />
           </button>
 
-          <button
-            id="btn-share"
-            onClick={handleShare}
-            aria-label="Share site"
-            title={copied ? t('linkCopied') : t('share')}
-            className="relative p-2 text-slate-600 hover:text-emerald-600 hover:bg-slate-100 rounded-full transition-colors cursor-pointer"
+          <Link
+            to={isAdmin ? '/admin' : '/admin/login'}
+            className="hidden sm:inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-slate-900 text-white text-xs font-medium hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
           >
-            <Share2 className="w-5 h-5" />
-            {copied && (
-              <span className="absolute -bottom-7 right-0 text-[10px] font-bold bg-emerald-600 text-white px-2 py-0.5 rounded shadow whitespace-nowrap animate-bounce">
-                {t('linkCopied')}
-              </span>
-            )}
+            <Shield className="w-3.5 h-3.5" />
+            {isAdmin ? 'Admin Panel' : 'Admin'}
+          </Link>
+
+          <button
+            type="button"
+            onClick={() => {
+              setMobileOpen((prev) => !prev);
+              setMobileSearchOpen(false);
+            }}
+            aria-label="Toggle navigation menu"
+            className="md:hidden p-2.5 rounded-lg text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
+          >
+            {mobileOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
           </button>
         </div>
       </div>
+
+      {mobileSearchOpen && (
+        <div className="lg:hidden px-4 pb-3 pt-2 border-t border-slate-100 bg-white">
+          <SearchBar
+            placeholder="Search apps, developers..."
+            onAfterNavigate={() => setMobileSearchOpen(false)}
+          />
+        </div>
+      )}
+
+      {mobileOpen && (
+        <div className="md:hidden border-t border-slate-200 bg-white px-4 py-4 space-y-1">
+          {navItems.map((item) => (
+            <Link
+              key={item.to}
+              to={item.to}
+              onClick={() => setMobileOpen(false)}
+              className="block px-3 py-2.5 rounded-lg text-sm font-medium text-slate-700 hover:bg-slate-50 hover:text-teal-700"
+            >
+              {item.label}
+            </Link>
+          ))}
+          <Link
+            to="/contact"
+            onClick={() => setMobileOpen(false)}
+            className="block px-3 py-2.5 rounded-lg text-sm font-medium text-slate-700 hover:bg-slate-50 hover:text-teal-700"
+          >
+            Contact Us
+          </Link>
+          <div className="pt-2 border-t border-slate-100">
+            <Link
+              to={isAdmin ? '/admin' : '/admin/login'}
+              onClick={() => setMobileOpen(false)}
+              className="flex items-center justify-center gap-2 w-full px-4 py-2.5 rounded-lg bg-slate-900 text-white text-sm font-medium"
+            >
+              <Shield className="w-4 h-4" />
+              {isAdmin ? 'Admin Panel' : 'Admin Login'}
+            </Link>
+          </div>
+        </div>
+      )}
     </header>
   );
-};
+}

@@ -1,114 +1,63 @@
-import React, { useState } from 'react';
-import { Star, Download, Sparkles, CheckCircle2, Gamepad2 } from 'lucide-react';
-import { AppItem } from '../types.js';
+import { Download, Star } from 'lucide-react';
+import { Link } from '../lib/router';
+import { AppListing } from '../types/marketplace';
+import { AppIcon, formatDownloadCount, VerificationLabel } from './AppMedia';
 
 interface AppCardProps {
-  app: AppItem;
-  variant?: 'compact' | 'list' | 'detailed';
-  onClick: () => void;
+  app: AppListing;
+  compact?: boolean;
 }
 
-export const AppCard: React.FC<AppCardProps> = ({ app, variant = 'compact', onClick }) => {
-  const [imgError, setImgError] = useState(false);
-  const fallbackIcon = 'https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?w=200&auto=format&fit=crop&q=80';
+export function AppCard({ app, compact = false }: AppCardProps) {
+  return (
+    <Link
+      to={`/apps/${app.slug}`}
+      className="group block bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 hover:border-teal-600/40 hover:-translate-y-0.5 transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-700"
+    >
+      <div className="flex items-start gap-4">
+        <AppIcon
+          src={app.iconUrl}
+          alt={`${app.name} icon`}
+          sizeClass={compact ? 'w-14 h-14' : 'w-16 h-16'}
+        />
+        <div className="min-w-0 flex-1">
+          <div className="flex items-start justify-between gap-2">
+            <h3 className="font-display text-base font-semibold text-slate-900 group-hover:text-teal-700 transition-colors truncate">
+              {app.name}
+            </h3>
+            <span className="inline-flex items-center gap-1 text-xs font-medium text-slate-700 tabular-nums shrink-0 pt-0.5">
+              <Star className="w-3.5 h-3.5 fill-amber-500 text-amber-500" />
+              {app.rating.toFixed(1)}
+            </span>
+          </div>
 
-  if (variant === 'list') {
-    return (
-      <div
-        onClick={onClick}
-        className="flex items-center justify-between p-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800/80 hover:border-emerald-500/50 hover:shadow-md transition-all cursor-pointer group"
-      >
-        <div className="flex items-center gap-3 min-w-0">
-          <img
-            src={imgError || !app.icon ? fallbackIcon : app.icon}
-            alt={app.title}
-            referrerPolicy="no-referrer"
-            onError={() => setImgError(true)}
-            className="w-14 h-14 rounded-2xl object-cover shadow-xs group-hover:scale-105 transition-transform shrink-0 bg-slate-100 dark:bg-slate-800"
-          />
-          <div className="min-w-0">
-            <h4 className="font-bold text-sm sm:text-base text-slate-800 dark:text-slate-100 truncate group-hover:text-emerald-600 dark:group-hover:text-emerald-400 transition-colors">
-              {app.title}
-            </h4>
-            <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400 mt-1">
-              <span className="flex items-center gap-0.5 font-bold text-amber-500">
-                <Star className="w-3 h-3 fill-amber-400" />
-                {app.rating}
+          <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-500">
+            <span className="truncate max-w-[140px]">{app.developer}</span>
+            <span aria-hidden="true">·</span>
+            <span>{app.category}</span>
+          </div>
+
+          {!compact && (
+            <p className="mt-2.5 text-sm text-slate-600 line-clamp-2 leading-relaxed">
+              {app.shortDescription}
+            </p>
+          )}
+
+          <div className="mt-3 pt-3 border-t border-slate-100 flex items-center justify-between gap-3 text-xs text-slate-500">
+            <div className="flex items-center gap-2 font-mono tabular-nums">
+              <span className="inline-flex items-center gap-1 text-slate-700">
+                <Download className="w-3.5 h-3.5 text-slate-400" />
+                {formatDownloadCount(app.downloadCount)}
               </span>
-              <span>•</span>
-              <span className="truncate">{app.category}</span>
+              <span aria-hidden="true">·</span>
+              <span>{app.fileSize}</span>
+              <span aria-hidden="true">·</span>
+              <span>v{app.version}</span>
             </div>
-            {app.badgeText && (
-              <span className="inline-block mt-1.5 text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
-                {app.badgeText}
-              </span>
-            )}
+            <VerificationLabel status={app.verificationStatus} />
           </div>
         </div>
-
-        <div className="flex flex-col items-end gap-1 shrink-0 ml-2">
-          <span className="text-xs text-slate-400 font-medium">{app.size}</span>
-          <button
-            aria-label={`Download ${app.title}`}
-            className="p-2 rounded-full bg-emerald-50 dark:bg-emerald-950 text-emerald-600 dark:text-emerald-400 group-hover:bg-emerald-600 group-hover:text-white transition-colors cursor-pointer"
-          >
-            <Download className="w-4 h-4" />
-          </button>
-        </div>
       </div>
-    );
-  }
-
-  // Compact card (as seen in Latest Games / Latest Apps horizontal grid)
-  return (
-    <div
-      onClick={onClick}
-      className="flex flex-col group cursor-pointer w-full text-left"
-    >
-      <div className="relative aspect-square w-full rounded-2xl overflow-hidden bg-slate-100 dark:bg-slate-800 border border-slate-200/70 dark:border-slate-800/70 group-hover:shadow-lg group-hover:border-emerald-500/50 transition-all">
-        <img
-          src={imgError || !app.icon ? fallbackIcon : app.icon}
-          alt={app.title}
-          referrerPolicy="no-referrer"
-          onError={() => setImgError(true)}
-          className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-          loading="lazy"
-        />
-
-        {/* Badges on card */}
-        <div className="absolute top-1.5 right-1.5 flex flex-col gap-1 items-end">
-          {app.isEditorChoice && (
-            <span className="text-[9px] font-black px-1.5 py-0.5 rounded bg-rose-500 text-white shadow-xs">
-              TOP
-            </span>
-          )}
-          {app.isMod && (
-            <span className="text-[9px] font-black px-1.5 py-0.5 rounded bg-amber-500 text-slate-950 shadow-xs">
-              MOD
-            </span>
-          )}
-        </div>
-
-        {/* Hover overlay with download prompt */}
-        <div className="absolute inset-0 bg-emerald-950/20 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
-          <span className="p-2 bg-emerald-600 text-white rounded-full shadow-lg transform scale-75 group-hover:scale-100 transition-transform">
-            <Download className="w-4 h-4" />
-          </span>
-        </div>
-      </div>
-
-      <div className="mt-2 px-0.5">
-        <h3 className="font-bold text-xs sm:text-sm text-slate-800 dark:text-slate-100 line-clamp-1 group-hover:text-emerald-600 dark:group-hover:text-emerald-400 transition-colors">
-          {app.title}
-        </h3>
-        <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-          <span className="flex items-center gap-0.5 font-semibold text-amber-500">
-            {app.rating}
-            <Star className="w-2.5 h-2.5 fill-amber-400" />
-          </span>
-          <span className="truncate max-w-[60px]">{app.size}</span>
-        </div>
-      </div>
-    </div>
+    </Link>
   );
-};
+}

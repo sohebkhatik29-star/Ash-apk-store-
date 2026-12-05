@@ -1,149 +1,84 @@
-import React from 'react';
-import { Send, ShieldCheck } from 'lucide-react';
-import { SiteSettings } from '../types.js';
-import { useLanguage } from '../lib/i18n.js';
-import { AshApkLogo } from './AshApkLogo.js';
+import { Link } from '../lib/router';
 
-interface FooterProps {
-  settings?: SiteSettings | null;
-  onNavigate: (view: string, param?: string) => void;
-}
-
-export const Footer: React.FC<FooterProps> = ({ settings, onNavigate }) => {
-  const { t } = useLanguage();
-
+export function Footer() {
   return (
-    <footer className="w-full bg-slate-100 dark:bg-slate-900/90 border-t border-slate-200 dark:border-slate-800 transition-colors pt-10 pb-20 md:pb-10 mt-12 text-slate-600 dark:text-slate-400 text-xs">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6">
-        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-8 mb-8">
-          {/* Col 1: Brand info */}
-          <div className="space-y-3">
-            <AshApkLogo size="md" />
-            <p className="text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-              {settings?.description || 'Your premier source for verified, secure Android Mod APKs, Games, and Utilities without malicious clutter.'}
+    <footer className="bg-white border-t border-slate-200 mt-16">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 py-12">
+        <div className="grid grid-cols-1 md:grid-cols-4 gap-8">
+          <div className="md:col-span-2">
+            <Link
+              to="/"
+              className="inline-flex items-center gap-2.5 text-lg font-display font-bold text-slate-900"
+            >
+              <span className="w-7 h-7 rounded-lg bg-teal-700 text-white flex items-center justify-center font-display font-extrabold text-xs">
+                A
+              </span>
+              ASH STORE
+            </Link>
+            <p className="mt-3 text-sm text-slate-600 max-w-md leading-relaxed">
+              Independent Android app marketplace distributing authorized APK packages and official
+              developer releases with transparent version metadata and verification status.
             </p>
-            <div className="flex items-center gap-2 pt-1">
-              <a
-                href={settings?.telegramUrl || 'https://t.me/+iRnXrNCaWtwwOTE1'}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-sky-500 hover:bg-sky-600 text-white font-bold text-xs transition-colors"
-              >
-                <Send className="w-3.5 h-3.5" />
-                <span>{t('telegramChannel')}</span>
-              </a>
-            </div>
           </div>
 
-          {/* Col 2: About Us */}
           <div>
-            <h4 className="font-bold text-slate-800 dark:text-slate-200 text-sm mb-3">{t('aboutUs')}</h4>
-            <ul className="space-y-2">
+            <h4 className="text-sm font-semibold text-slate-900 mb-3">Marketplace</h4>
+            <ul className="space-y-2 text-sm text-slate-600">
               <li>
-                <button
-                  onClick={() => onNavigate('about')}
-                  className="hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors cursor-pointer"
-                >
-                  {t('aboutUs')} AshApk
-                </button>
+                <Link to="/apps" className="hover:text-teal-700 transition-colors">
+                  All Applications
+                </Link>
               </li>
               <li>
-                <button
-                  onClick={() => onNavigate('faq')}
-                  className="hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors cursor-pointer"
-                >
-                  {t('installGuideTitle')}
-                </button>
+                <Link to="/categories" className="hover:text-teal-700 transition-colors">
+                  Categories
+                </Link>
               </li>
               <li>
-                <button
-                  onClick={() => onNavigate('dmca')}
-                  className="hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors cursor-pointer"
-                >
-                  {t('dmcaNotice')}
-                </button>
+                <Link to="/about" className="hover:text-teal-700 transition-colors">
+                  About Us
+                </Link>
               </li>
               <li>
-                <a
-                  href={`mailto:${settings?.contactEmail || 'support@ashapk.com'}`}
-                  className="hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors"
-                >
-                  Contact / Report Broken Link
-                </a>
+                <Link to="/contact" className="hover:text-teal-700 transition-colors">
+                  Contact Us
+                </Link>
               </li>
             </ul>
           </div>
 
-          {/* Col 3: Useful Sections */}
           <div>
-            <h4 className="font-bold text-slate-800 dark:text-slate-200 text-sm mb-3">{t('usefulSections')}</h4>
-            <ul className="space-y-2">
+            <h4 className="text-sm font-semibold text-slate-900 mb-3">Legal &amp; Safety</h4>
+            <ul className="space-y-2 text-sm text-slate-600">
               <li>
-                <button
-                  onClick={() => onNavigate('home')}
-                  className="hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors cursor-pointer"
-                >
-                  {t('navHome')}
-                </button>
+                <Link to="/privacy" className="hover:text-teal-700 transition-colors">
+                  Privacy Policy
+                </Link>
               </li>
               <li>
-                <button
-                  onClick={() => onNavigate('apps')}
-                  className="hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors cursor-pointer"
-                >
-                  {t('navApps')}
-                </button>
+                <Link to="/terms" className="hover:text-teal-700 transition-colors">
+                  Terms &amp; Conditions
+                </Link>
               </li>
               <li>
-                <button
-                  onClick={() => onNavigate('games')}
-                  className="hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors cursor-pointer"
-                >
-                  {t('navGames')}
-                </button>
+                <Link to="/disclaimer" className="hover:text-teal-700 transition-colors">
+                  Disclaimer
+                </Link>
               </li>
               <li>
-                <button
-                  onClick={() => onNavigate('news')}
-                  className="hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors cursor-pointer"
-                >
-                  {t('navNews')}
-                </button>
-              </li>
-              <li>
-                <button
-                  onClick={() => onNavigate('browse')}
-                  className="hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors cursor-pointer"
-                >
-                  {t('navCategories')}
-                </button>
+                <Link to="/admin/login" className="hover:text-teal-700 transition-colors">
+                  Admin Console
+                </Link>
               </li>
             </ul>
-          </div>
-
-          {/* Col 4: Safety & Verification */}
-          <div className="space-y-2">
-            <h4 className="font-bold text-slate-800 dark:text-slate-200 text-sm mb-3">Safety Guarantee</h4>
-            <div className="flex items-start gap-2 p-3 rounded-xl bg-white dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-800">
-              <ShieldCheck className="w-5 h-5 text-emerald-500 shrink-0 mt-0.5" />
-              <p className="text-[11px] leading-relaxed">
-                {t('safeBadgeNotice')}
-              </p>
-            </div>
-            <p className="text-[11px] text-slate-400 pt-1">
-              AshApk is an independent Android hobbyist portal. All trademarks belong to respective authors.
-            </p>
           </div>
         </div>
 
-        {/* Bottom bar */}
-        <div className="pt-6 border-t border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row items-center justify-between gap-3 text-center sm:text-left text-slate-400 text-xs">
-          <p>© Copyright 2026 AshApk. {t('rightsReserved')}</p>
-          <div className="flex items-center gap-1">
-            <span>Classic Design • High performance & fast downloads</span>
-          </div>
+        <div className="mt-10 pt-6 border-t border-slate-100 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs text-slate-500">
+          <p>&copy; {new Date().getFullYear()} ASH STORE. Authorized Android app distribution only.</p>
+          <p>Only verified or developer-authorized releases are listed.</p>
         </div>
       </div>
     </footer>
   );
-};
+}

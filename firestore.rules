@@ -1,0 +1,278 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 2 && id.size() <= 100 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidSlug(slug) {
+      return slug is string && slug.size() >= 2 && slug.size() <= 100 && slug.matches('^[a-z0-9]+(?:-[a-z0-9]+)*$');
+    }
+
+    function isSafeUrl(url) {
+      return url is string && url.size() >= 1 && url.size() <= 1000 &&
+        (url.matches('^https://.*') || url.matches('^http://.*') || url.matches('^/uploads/.*') || url.matches('^/src/assets/.*'));
+    }
+
+    function isSafeDownloadUrl(url) {
+      return url is string && url.size() <= 1000 &&
+        (url == '' || url.matches('^https://.*') || url.matches('^http://.*') || url.matches('^/uploads/.*'));
+    }
+
+    function isSafeOptionalUrl(url) {
+      return url is string && url.size() <= 1000 &&
+        (url == '' || url.matches('^https://.*') || url.matches('^http://.*'));
+    }
+
+    function isValidScreenshots(urls) {
+      return urls is list &&
+        urls.size() <= 8 &&
+        (urls.size() <= 0 || isSafeUrl(urls[0])) &&
+        (urls.size() <= 1 || isSafeUrl(urls[1])) &&
+        (urls.size() <= 2 || isSafeUrl(urls[2])) &&
+        (urls.size() <= 3 || isSafeUrl(urls[3])) &&
+        (urls.size() <= 4 || isSafeUrl(urls[4])) &&
+        (urls.size() <= 5 || isSafeUrl(urls[5])) &&
+        (urls.size() <= 6 || isSafeUrl(urls[6])) &&
+        (urls.size() <= 7 || isSafeUrl(urls[7]));
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerifiedUser() && request.auth.token.email == 'sohebkhatik29@gmail.com';
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        isBootstrappedAdmin() ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isValidApp(data) {
+      return data.keys().hasAll([
+          'appId', 'name', 'slug', 'shortDescription', 'description',
+          'iconUrl', 'screenshotUrls', 'version', 'fileSize', 'category',
+          'developer', 'downloadUrl', 'downloadType', 'downloadCount', 'rating',
+          'androidCompatibility', 'releaseDate', 'privacyPolicyUrl',
+          'publicationStatus', 'verificationStatus', 'isFeatured', 'isTrending',
+          'sha256Checksum', 'permissionConfirmed', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'appId', 'name', 'slug', 'shortDescription', 'description',
+          'iconUrl', 'screenshotUrls', 'version', 'fileSize', 'category',
+          'developer', 'downloadUrl', 'downloadType', 'downloadCount', 'rating',
+          'androidCompatibility', 'releaseDate', 'privacyPolicyUrl',
+          'publicationStatus', 'verificationStatus', 'isFeatured', 'isTrending',
+          'sha256Checksum', 'permissionConfirmed', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidSlug(data.appId) &&
+        isValidSlug(data.slug) &&
+        data.appId == data.slug &&
+        data.name is string && data.name.size() >= 2 && data.name.size() <= 100 &&
+        data.shortDescription is string && data.shortDescription.size() >= 10 && data.shortDescription.size() <= 200 &&
+        data.description is string && data.description.size() >= 20 && data.description.size() <= 8000 &&
+        isSafeUrl(data.iconUrl) &&
+        isValidScreenshots(data.screenshotUrls) &&
+        data.version is string && data.version.size() >= 1 && data.version.size() <= 32 &&
+        data.fileSize is string && data.fileSize.size() >= 1 && data.fileSize.size() <= 32 &&
+        data.category is string && data.category.size() >= 2 && data.category.size() <= 50 &&
+        data.developer is string && data.developer.size() >= 2 && data.developer.size() <= 100 &&
+        isSafeDownloadUrl(data.downloadUrl) &&
+        data.downloadType in ['apk_storage', 'official_link'] &&
+        data.downloadCount is int && data.downloadCount >= 0 &&
+        (data.rating is int || data.rating is float) && data.rating >= 0 && data.rating <= 5 &&
+        data.androidCompatibility is string && data.androidCompatibility.size() >= 3 && data.androidCompatibility.size() <= 64 &&
+        data.releaseDate is string && data.releaseDate.size() >= 4 && data.releaseDate.size() <= 32 &&
+        isSafeOptionalUrl(data.privacyPolicyUrl) &&
+        data.publicationStatus in ['draft', 'published', 'archived'] &&
+        data.verificationStatus in ['pending_review', 'verified', 'rejected'] &&
+        data.isFeatured is bool &&
+        data.isTrending is bool &&
+        data.sha256Checksum is string && data.sha256Checksum.size() <= 128 &&
+        data.permissionConfirmed is bool && data.permissionConfirmed == true &&
+        data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidCategory(data) {
+      return data.keys().hasAll(['id', 'name', 'slug', 'description', 'sortOrder', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'name', 'slug', 'description', 'sortOrder', 'createdAt', 'updatedAt']) &&
+        isValidSlug(data.id) &&
+        isValidSlug(data.slug) &&
+        data.id == data.slug &&
+        data.name is string && data.name.size() >= 2 && data.name.size() <= 50 &&
+        data.description is string && data.description.size() <= 240 &&
+        data.sortOrder is int && data.sortOrder >= 0 && data.sortOrder <= 1000 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidContactMessage(data) {
+      return data.keys().hasAll(['name', 'email', 'subject', 'message', 'status', 'createdAt']) &&
+        data.keys().hasOnly(['name', 'email', 'subject', 'message', 'status', 'createdAt']) &&
+        data.name is string && data.name.size() >= 2 && data.name.size() <= 100 &&
+        data.email is string && data.email.size() >= 5 && data.email.size() <= 120 && data.email.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$') &&
+        data.subject is string && data.subject.size() >= 3 && data.subject.size() <= 150 &&
+        data.message is string && data.message.size() >= 10 && data.message.size() <= 2000 &&
+        data.status in ['unread', 'resolved'] &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidAdminUser(data) {
+      return data.keys().hasAll(['email', 'role', 'createdAt']) &&
+        data.keys().hasOnly(['email', 'role', 'createdAt']) &&
+        data.email is string && data.email.size() >= 5 && data.email.size() <= 120 && data.email.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$') &&
+        data.role == 'admin' &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidStoreMeta(data) {
+      return data.keys().hasAll(['initialized', 'initializedBy', 'updatedAt']) &&
+        data.keys().hasOnly(['initialized', 'initializedBy', 'updatedAt']) &&
+        data.initialized is bool &&
+        data.initializedBy is string && data.initializedBy.size() >= 1 && data.initializedBy.size() <= 128 &&
+        data.updatedAt is timestamp;
+    }
+
+    match /apps/{appId} {
+      allow get: if isValidId(appId) && (isAdmin() || resource == null || existing().publicationStatus == 'published');
+      allow list: if isAdmin() || existing().publicationStatus == 'published';
+
+      allow create: if isAdmin() &&
+        isValidId(appId) &&
+        isValidApp(incoming()) &&
+        incoming().appId == appId &&
+        incoming().slug == appId &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isValidId(appId) && isValidApp(incoming()) && (
+        (
+          isAdmin() &&
+          incoming().appId == existing().appId &&
+          incoming().slug == existing().slug &&
+          incoming().createdBy == existing().createdBy &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'shortDescription', 'description', 'iconUrl', 'screenshotUrls',
+            'version', 'fileSize', 'category', 'developer', 'downloadUrl', 'downloadType',
+            'downloadCount', 'rating', 'androidCompatibility', 'releaseDate',
+            'privacyPolicyUrl', 'publicationStatus', 'verificationStatus',
+            'isFeatured', 'isTrending', 'sha256Checksum', 'permissionConfirmed', 'updatedAt'
+          ])
+        ) || (
+          existing().publicationStatus == 'published' &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['downloadCount']) &&
+          incoming().downloadCount == existing().downloadCount + 1
+        )
+      );
+
+      allow delete: if isAdmin() && isValidId(appId);
+    }
+
+    match /categories/{categoryId} {
+      allow get: if isValidId(categoryId);
+      allow list: if true;
+
+      allow create: if isAdmin() &&
+        isValidId(categoryId) &&
+        isValidCategory(incoming()) &&
+        incoming().id == categoryId &&
+        incoming().slug == categoryId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isAdmin() &&
+        isValidId(categoryId) &&
+        isValidCategory(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().slug == existing().slug &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'description', 'sortOrder', 'updatedAt'
+        ]);
+
+      allow delete: if isAdmin() && isValidId(categoryId);
+    }
+
+    match /contactMessages/{messageId} {
+      allow get: if isAdmin() && isValidId(messageId);
+      allow list: if isAdmin();
+
+      allow create: if isValidId(messageId) &&
+        isValidContactMessage(incoming()) &&
+        incoming().status == 'unread' &&
+        incoming().createdAt == request.time;
+
+      allow update: if isAdmin() &&
+        isValidId(messageId) &&
+        isValidContactMessage(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status']);
+
+      allow delete: if isAdmin() && isValidId(messageId);
+    }
+
+    match /admins/{uid} {
+      allow get: if isVerifiedUser() && isValidId(uid) && (request.auth.uid == uid || isBootstrappedAdmin());
+      allow list: if isBootstrappedAdmin();
+
+      allow create: if isBootstrappedAdmin() &&
+        isValidId(uid) &&
+        isValidAdminUser(incoming()) &&
+        incoming().createdAt == request.time;
+
+      allow update: if isBootstrappedAdmin() &&
+        isValidId(uid) &&
+        isValidAdminUser(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['email', 'role']);
+
+      allow delete: if isBootstrappedAdmin() && isValidId(uid);
+    }
+
+    match /storeMeta/{metaId} {
+      allow get: if isAdmin() && isValidId(metaId);
+      allow list: if isAdmin();
+
+      allow create: if isAdmin() &&
+        isValidId(metaId) &&
+        isValidStoreMeta(incoming()) &&
+        incoming().initializedBy == request.auth.uid &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isAdmin() &&
+        isValidId(metaId) &&
+        isValidStoreMeta(incoming()) &&
+        incoming().initializedBy == request.auth.uid &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['initialized', 'initializedBy', 'updatedAt']);
+
+      allow delete: if isAdmin() && isValidId(metaId);
+    }
+  }
+}

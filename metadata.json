@@ -1,6 +1,6 @@
 {
-  "name": "AshApk - Classic Android APK & Mod Store",
-  "description": "Fast, verified Classic Android APK & MOD marketplace with virus-free signature checks, instant mirrors, and comprehensive app management.",
+  "name": "ASH STORE",
+  "description": "ASH STORE is a fast, mobile-friendly Android app marketplace featuring verified listings, version tracking, screenshots, and authorized APK downloads.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }
