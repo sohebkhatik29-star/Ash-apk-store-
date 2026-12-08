@@ -8,6 +8,12 @@ import { comparePassword, generateToken, requireAdminAuth, AuthRequest } from '.
 import { initTelegramBot, getTelegramBot, recoverTelegramFileToDisk } from './server/telegramBot.js';
 import { restoreFileFromGridFS, hasFileInGridFS } from './server/fileStorage.js';
 import { setupAdminRoutes } from './server/adminRoutes.js';
+import {
+  resolveRequestOrigin,
+  injectSeoIntoHtml,
+  buildRobotsTxt,
+  buildSitemapXml,
+} from './server/seo.js';
 
 dotenv.config();
 
@@ -337,16 +343,74 @@ app.get('/api/admin/apps', requireAdminAuth, (_req: AuthRequest, res: Response) 
 // Full admin CRUD: create, update, delete apps + upload + categories + banners + settings
 setupAdminRoutes(app, uploadsDir);
 
+app.get('/robots.txt', (req: Request, res: Response) => {
+  const origin = resolveRequestOrigin(req);
+  res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+  res.setHeader('Cache-Control', 'public, max-age=3600');
+  res.send(buildRobotsTxt(origin));
+});
+
+app.get('/sitemap.xml', (req: Request, res: Response) => {
+  const origin = resolveRequestOrigin(req);
+  res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+  res.setHeader('Cache-Control', 'public, max-age=1800');
+  res.send(buildSitemapXml(origin));
+});
+
+function isHtmlPageRequest(req: Request): boolean {
+  if (req.method !== 'GET') return false;
+  const reqPath = req.path || '/';
+  if (
+    reqPath.startsWith('/api/') ||
+    reqPath.startsWith('/uploads/') ||
+    reqPath.startsWith('/assets/') ||
+    reqPath.startsWith('/src/') ||
+    reqPath.startsWith('/@') ||
+    reqPath.startsWith('/node_modules/') ||
+    reqPath === '/robots.txt' ||
+    reqPath === '/sitemap.xml' ||
+    reqPath === '/favicon.ico'
+  ) {
+    return false;
+  }
+  if (path.extname(reqPath)) return false;
+  const accept = String(req.headers.accept || '*/*');
+  return accept.includes('text/html') || accept.includes('*/*');
+}
+
 async function startServer() {
   await db.init();
   if (process.env.NODE_ENV !== 'production') {
     const vite = await createViteServer({ server: { middlewareMode: true }, appType: 'spa' });
+    app.use(async (req: Request, res: Response, next) => {
+      if (!isHtmlPageRequest(req)) return next();
+      try {
+        const indexPath = path.join(process.cwd(), 'index.html');
+        const template = fs.readFileSync(indexPath, 'utf-8');
+        const transformed = await vite.transformIndexHtml(req.originalUrl, template);
+        const seoHtml = injectSeoIntoHtml(transformed, req.path, resolveRequestOrigin(req));
+        return res.status(200).set({ 'Content-Type': 'text/html; charset=utf-8' }).end(seoHtml);
+      } catch (err) {
+        return next(err);
+      }
+    });
     app.use(vite.middlewares);
   } else {
     const distPath = path.join(process.cwd(), 'dist');
-    app.use(express.static(distPath));
-    app.get('*', (_req: Request, res: Response) => {
-      res.sendFile(path.join(distPath, 'index.html'));
+    const distIndexPath = path.join(distPath, 'index.html');
+    const cachedDistHtml = fs.existsSync(distIndexPath) ? fs.readFileSync(distIndexPath, 'utf-8') : '';
+    app.use(express.static(distPath, { index: false }));
+    app.get('*', (req: Request, res: Response) => {
+      if (req.path.startsWith('/api/') || req.path.startsWith('/uploads/')) {
+        return res.status(404).send('Not found');
+      }
+      const rawHtml = cachedDistHtml || (fs.existsSync(distIndexPath) ? fs.readFileSync(distIndexPath, 'utf-8') : '');
+      if (!rawHtml) {
+        return res.status(500).send('Frontend build not found');
+      }
+      const seoHtml = injectSeoIntoHtml(rawHtml, req.path, resolveRequestOrigin(req));
+      res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      return res.send(seoHtml);
     });
   }
   app.listen(PORT, '0.0.0.0', () => {

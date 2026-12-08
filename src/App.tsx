@@ -15,10 +15,58 @@ import { MyDownloadsView } from './views/MyDownloadsView.js';
 
 import { SiteSettings } from './types.js';
 import { fetchSettings } from './lib/api.js';
+import { updateClientSeo } from './lib/seo.js';
+
+const SECTION_ROUTES = ['admin', 'apps', 'games', 'news', 'browse', 'about', 'faq', 'dmca', 'collections', 'downloads'];
+
+function parseRouteParts(rawPath: string): { view: string; param?: string } {
+  const cleaned = rawPath.replace(/^\/+|\/+$/g, '');
+  if (!cleaned) {
+    return { view: 'home', param: undefined };
+  }
+  const parts = cleaned.split('/').map((p) => {
+    try {
+      return decodeURIComponent(p);
+    } catch {
+      return p;
+    }
+  });
+  const section = parts[0];
+  const param = parts.slice(1).join('/') || undefined;
+
+  if (section === 'app' && param) {
+    return { view: 'app_detail', param };
+  }
+  if (section === 'news_detail' && param) {
+    return { view: 'news_detail', param };
+  }
+  if (SECTION_ROUTES.includes(section)) {
+    return { view: section, param };
+  }
+  return { view: 'home', param: undefined };
+}
+
+function buildPathForRoute(view: string, param?: string): string {
+  if (view === 'home') return '/';
+  if (view === 'app_detail' && param) return `/app/${encodeURIComponent(param)}`;
+  if (view === 'news_detail' && param) return `/news_detail/${encodeURIComponent(param)}`;
+  if (param) return `/${view}/${encodeURIComponent(param)}`;
+  return `/${view}`;
+}
+
+function getInitialRoute(): { view: string; param?: string } {
+  if (typeof window === 'undefined') return { view: 'home' };
+  const hash = window.location.hash || '';
+  if (hash.startsWith('#/')) {
+    return parseRouteParts(hash.slice(1));
+  }
+  return parseRouteParts(window.location.pathname);
+}
 
 export default function App() {
-  const [currentView, setCurrentView] = useState<string>('home');
-  const [viewParam, setViewParam] = useState<string | undefined>(undefined);
+  const initialRoute = getInitialRoute();
+  const [currentView, setCurrentView] = useState<string>(initialRoute.view);
+  const [viewParam, setViewParam] = useState<string | undefined>(initialRoute.param);
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
   const [settings, setSettings] = useState<SiteSettings | null>(null);
@@ -36,9 +84,6 @@ export default function App() {
       try {
         const s = await fetchSettings();
         setSettings(s);
-        if (s.siteName) {
-          document.title = `${s.siteName} - ${s.tagline}`;
-        }
       } catch (err) {
         console.error('Failed to load settings:', err);
       }
@@ -47,54 +92,66 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    const handleHashChange = () => {
-      const hash = window.location.hash.replace(/^#\/?/, '');
-      if (!hash) {
-        setCurrentView('home');
-        setViewParam(undefined);
+    const syncRouteFromLocation = () => {
+      const hash = window.location.hash || '';
+      if (hash.startsWith('#/')) {
+        const legacy = parseRouteParts(hash.slice(1));
+        const cleanPath = buildPathForRoute(legacy.view, legacy.param);
+        window.history.replaceState({}, '', cleanPath);
+        setCurrentView(legacy.view);
+        setViewParam(legacy.param);
         return;
       }
 
-      const parts = hash.split('/');
-      const section = parts[0];
-      const param = parts.slice(1).join('/');
-
-      if (section === 'app' && param) {
-        setCurrentView('app_detail');
-        setViewParam(param);
-      } else if (section === 'news_detail' && param) {
-        setCurrentView('news_detail');
-        setViewParam(param);
-      } else if (['admin', 'apps', 'games', 'news', 'browse', 'about', 'faq', 'dmca', 'collections', 'downloads'].includes(section)) {
-        setCurrentView(section);
-        setViewParam(param || undefined);
-      } else {
-        setCurrentView('home');
-        setViewParam(undefined);
-      }
+      const next = parseRouteParts(window.location.pathname);
+      setCurrentView(next.view);
+      setViewParam(next.param);
     };
 
-    window.addEventListener('hashchange', handleHashChange);
-    handleHashChange();
+    window.addEventListener('popstate', syncRouteFromLocation);
+    window.addEventListener('hashchange', syncRouteFromLocation);
+    syncRouteFromLocation();
 
-    return () => window.removeEventListener('hashchange', handleHashChange);
+    return () => {
+      window.removeEventListener('popstate', syncRouteFromLocation);
+      window.removeEventListener('hashchange', syncRouteFromLocation);
+    };
   }, []);
 
-  const navigateTo = (view: string, param?: string) => {
-    let newHash = '';
-    if (view === 'home') {
-      newHash = '';
-    } else if (view === 'app_detail' && param) {
-      newHash = `#/app/${param}`;
-    } else if (view === 'news_detail' && param) {
-      newHash = `#/news_detail/${param}`;
-    } else if (param) {
-      newHash = `#/${view}/${param}`;
-    } else {
-      newHash = `#/${view}`;
-    }
+  useEffect(() => {
+    if (currentView === 'app_detail' || currentView === 'news_detail') return;
+    const siteName = settings?.siteName || 'AshApk';
+    const tagline = settings?.tagline || 'Classic & Verified Android APK Store';
+    const siteDesc =
+      settings?.description ||
+      'Download verified Android APKs, classic mods, and mobile games safely with high-speed direct links.';
 
-    window.location.hash = newHash;
+    const routeLabels: Record<string, string> = {
+      games: `Android Games & Mod APKs - ${siteName}`,
+      apps: `Android Apps & Mod APKs - ${siteName}`,
+      news: `Android Guides & News - ${siteName}`,
+      browse: `Browse All APKs & Games - ${siteName}`,
+      collections: `Top APK Collections - ${siteName}`,
+      about: `About ${siteName}`,
+      faq: `FAQ - ${siteName}`,
+      dmca: `DMCA Policy - ${siteName}`,
+      downloads: `My Downloads - ${siteName}`,
+      admin: `Admin Panel - ${siteName}`,
+    };
+
+    const title = currentView === 'home' ? `${siteName} - ${tagline}` : routeLabels[currentView] || `${siteName} - ${tagline}`;
+    const canonicalPath = buildPathForRoute(currentView, viewParam);
+    const robots = currentView === 'admin' || currentView === 'downloads' ? 'noindex, nofollow' : 'index, follow';
+
+    updateClientSeo({ title, description: siteDesc, canonicalPath, robots });
+  }, [currentView, viewParam, settings]);
+
+  const navigateTo = (view: string, param?: string) => {
+    const newPath = buildPathForRoute(view, param);
+    const currentFull = window.location.pathname + window.location.search;
+    if (currentFull !== newPath || window.location.hash) {
+      window.history.pushState({}, '', newPath);
+    }
     setCurrentView(view);
     setViewParam(param);
     setIsDrawerOpen(false);

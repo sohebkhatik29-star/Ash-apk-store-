@@ -3,6 +3,7 @@ import { Newspaper, ChevronRight, ArrowLeft, Eye, Clock, Calendar, Sparkles } fr
 import { NewsArticle } from '../types.js';
 import { fetchNews, fetchNewsArticle } from '../lib/api.js';
 import { useLanguage } from '../lib/i18n.js';
+import { updateClientSeo } from '../lib/seo.js';
 
 interface NewsViewProps {
   articleSlug?: string;
@@ -22,10 +23,20 @@ export const NewsView: React.FC<NewsViewProps> = ({ articleSlug, onNavigate }) =
         if (articleSlug) {
           const art = await fetchNewsArticle(articleSlug);
           setCurrentArticle(art);
+          updateClientSeo({
+            title: `${art.title} - AshApk`,
+            description: (art.summary || art.content || '').replace(/\s+/g, ' ').trim().slice(0, 158),
+            canonicalPath: `/news_detail/${encodeURIComponent(art.slug)}`,
+          });
         } else {
           const list = await fetchNews();
           setArticles(list);
           setCurrentArticle(null);
+          updateClientSeo({
+            title: 'Android Guides & News - AshApk',
+            description: 'Latest Android APK guides, mod updates, and mobile gaming news on AshApk.',
+            canonicalPath: '/news',
+          });
         }
       } catch (err) {
         console.error('Failed to load news:', err);

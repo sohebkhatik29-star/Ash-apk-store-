@@ -13,6 +13,7 @@ import { DownloadModal } from '../components/DownloadModal.js';
 import { ScreenshotLightbox } from '../components/ScreenshotLightbox.js';
 import { AdSlot } from '../components/AdSlot.js';
 import { useLanguage } from '../lib/i18n.js';
+import { updateClientSeo } from '../lib/seo.js';
 
 interface AppDetailViewProps {
   slug: string;
@@ -87,6 +88,22 @@ export const AppDetailView: React.FC<AppDetailViewProps> = ({ slug, onNavigate, 
         setApp(data.app);
         setRelatedApps(data.relatedApps);
         setMoreFromDev(data.moreFromDev);
+
+        const siteName = settings?.siteName || 'AshApk';
+        const modTag = data.app.isMod ? 'MOD APK' : 'APK';
+        const firstFeature = data.app.isMod && data.app.modFeatures
+          ? ` (${data.app.modFeatures.split(',')[0].trim()})`
+          : '';
+        const seoTitle = `${data.app.title} ${modTag} ${data.app.version}${firstFeature} Download - ${siteName}`;
+        const rawDesc = data.app.shortDescription || data.app.description || '';
+        const cleanDesc = rawDesc.replace(/[#*_`>\[\]]/g, '').replace(/\s+/g, ' ').trim();
+        const seoDesc = (cleanDesc || `Download ${data.app.title} ${data.app.version} ${modTag} safely on ${siteName}.`).slice(0, 158);
+        updateClientSeo({
+          title: seoTitle,
+          description: seoDesc,
+          canonicalPath: `/app/${encodeURIComponent(data.app.slug)}`,
+        });
+
         const commentsData = await fetchComments(data.app.id);
         setComments(commentsData);
       } catch (err) {
@@ -97,7 +114,7 @@ export const AppDetailView: React.FC<AppDetailViewProps> = ({ slug, onNavigate, 
     }
     loadDetail();
     window.scrollTo({ top: 0, behavior: 'smooth' });
-  }, [slug]);
+  }, [slug, settings?.siteName]);
 
   if (loading) {
     return (

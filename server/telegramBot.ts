@@ -713,7 +713,7 @@ function setupBotHandlers(bot: any, botToken: string) {
     }
     const origin = getSiteOrigin();
     const lines = apps.map(
-      (a, idx) => `${idx + 1}. *${a.title}* (${a.version} • ${a.size}) — ${origin}/#/app/${a.slug}`
+      (a, idx) => `${idx + 1}. *${a.title}* (${a.version} • ${a.size}) — ${origin}/app/${a.slug}`
     );
     bot.sendMessage(msg.chat.id, `📱 *Recent Website Apps:*\n\n${lines.join('\n')}`, {
       parse_mode: 'Markdown',
@@ -1219,7 +1219,7 @@ async function publishAppToWebsite(bot: any, chatId: number, session: UploadWiza
     db.logActivity('TELEGRAM_UPLOAD', `Published via Bot: ${newApp.title} (${newApp.size})`, `tg:${session.userId}`);
     userSessions.delete(chatId);
 
-    const appPageUrl = `${getSiteOrigin()}/#/app/${newApp.slug}`;
+    const appPageUrl = `${getSiteOrigin()}/app/${newApp.slug}`;
     bot.sendMessage(
       chatId,
       `🎉 *LIVE ON WEBSITE!*\n━━━━━━━━━━━━━━━━━━\n📱 *App:* ${newApp.title}\n👨‍💻 *Developer:* ${newApp.developer}\n📂 *Category:* ${newApp.category}\n📦 *Size:* ${newApp.size}\n📸 *Screenshots:* ${newApp.screenshots.length}\n🔗 *Link:* ${appPageUrl}`,
