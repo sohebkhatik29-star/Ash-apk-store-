@@ -8,6 +8,7 @@ import { db } from './db.js';
 import { requireAdminAuth, AuthRequest, hashPassword } from './auth.js';
 import { AppItem, Category, Banner, SiteSettings } from '../src/types.js';
 import { initTelegramBot, getTelegramBotStatusInfo } from './telegramBot.js';
+import { saveFileToGridFS } from './fileStorage.js';
 
 const MAX_UPLOAD_BYTES = 3 * 1024 * 1024 * 1024; // 3 GB
 const MAX_CHUNK_BYTES = 10 * 1024 * 1024; // 10 MB per chunk
@@ -272,7 +273,16 @@ export function setupAdminRoutes(app: Express, uploadsDir: string) {
 
   app.put('/api/admin/settings', requireAdminAuth, (req: AuthRequest, res: Response) => {
     const data = db.getData();
-    data.settings = { ...data.settings, ...req.body };
+    const preservedSession = data.settings.telegramMtprotoSession;
+    const body = { ...(req.body || {}) };
+    if (
+      body.telegramBotToken !== undefined &&
+      body.telegramBotToken !== data.settings.telegramBotToken
+    ) {
+      data.settings = { ...data.settings, ...body, telegramMtprotoSession: '' };
+    } else {
+      data.settings = { ...data.settings, ...body, telegramMtprotoSession: preservedSession };
+    }
     db.save();
     res.json(data.settings);
   });
@@ -388,6 +398,7 @@ export function setupAdminRoutes(app: Express, uploadsDir: string) {
       const stat = fs.statSync(session.tmpPath);
       moveFileSafe(session.tmpPath, finalPath);
       uploadSessions.delete(uploadId);
+      void saveFileToGridFS(finalPath, session.safeFilename);
 
       const sizeFormatted = formatBytes(stat.size);
       db.logActivity('UPLOAD_FILE', `Uploaded: ${session.originalName} (${sizeFormatted})`, req.user?.username || 'admin');
@@ -408,6 +419,8 @@ export function setupAdminRoutes(app: Express, uploadsDir: string) {
 
   app.post('/api/admin/upload', requireAdminAuth, upload.single('file') as any, (req: AuthRequest, res: Response) => {
     if (!req.file) return res.status(400).json({ error: 'No file was selected for upload.' });
+    const filePath = path.join(uploadsDir, req.file.filename);
+    void saveFileToGridFS(filePath, req.file.filename, req.file.mimetype);
     const fileUrl = `/uploads/${req.file.filename}`;
     const sizeFormatted = formatBytes(req.file.size);
     db.logActivity('UPLOAD_FILE', `Uploaded: ${req.file.originalname} (${sizeFormatted})`, req.user?.username || 'admin');

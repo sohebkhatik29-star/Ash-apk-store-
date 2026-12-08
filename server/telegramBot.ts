@@ -7,6 +7,7 @@ import https from 'https';
 import http from 'http';
 import crypto from 'crypto';
 import { db } from './db.js';
+import { saveFileToGridFS } from './fileStorage.js';
 import { AppItem, AppType, DownloadLink } from '../src/types.js';
 
 const TELEGRAM_BOT_MAX_DOWNLOAD = 20 * 1024 * 1024;
@@ -69,11 +70,17 @@ let botMeta: { username?: string; firstName?: string; botId?: number } = {};
 
 let mtprotoClient: TelegramClient | null = null;
 let mtprotoKey = '';
+let mtprotoConnecting: Promise<TelegramClient | null> | null = null;
+const telegramRecoverLocks = new Map<string, Promise<boolean>>();
 
 function getSiteOrigin(): string {
+  const appUrl =
+    process.env.APP_URL && process.env.APP_URL !== 'MY_APP_URL'
+      ? process.env.APP_URL
+      : '';
   const raw =
+    appUrl ||
     process.env.RENDER_EXTERNAL_URL ||
-    process.env.APP_URL ||
     'https://ash-apk-store-2hfs.onrender.com';
   return raw.replace(/\/+$/, '');
 }
@@ -185,22 +192,36 @@ async function ensureMtprotoClient(botToken: string): Promise<TelegramClient | n
   if (mtprotoClient && mtprotoKey === key && mtprotoClient.connected) {
     return mtprotoClient;
   }
-  try {
-    if (mtprotoClient) {
-      await mtprotoClient.disconnect().catch(() => {});
-    }
-    const client = new TelegramClient(new StringSession(''), creds.apiId, creds.apiHash, {
-      connectionRetries: 5,
-    });
-    client.setLogLevel('none' as any);
-    await client.start({ botAuthToken: botToken });
-    mtprotoClient = client;
-    mtprotoKey = key;
-    return client;
-  } catch (err: any) {
-    console.error('[TelegramBot] MTProto start failed:', err?.message || err);
-    return null;
+  if (mtprotoConnecting) {
+    return mtprotoConnecting;
   }
+  mtprotoConnecting = (async () => {
+    try {
+      if (mtprotoClient) {
+        await mtprotoClient.disconnect().catch(() => {});
+      }
+      const savedSession = (db.getData().settings.telegramMtprotoSession || '').trim();
+      const client = new TelegramClient(new StringSession(savedSession), creds.apiId, creds.apiHash, {
+        connectionRetries: 5,
+      });
+      client.setLogLevel('none' as any);
+      await client.start({ botAuthToken: botToken });
+      const newSessionStr = (client.session as StringSession).save();
+      if (newSessionStr && newSessionStr !== savedSession) {
+        db.getData().settings.telegramMtprotoSession = newSessionStr;
+        db.save();
+      }
+      mtprotoClient = client;
+      mtprotoKey = key;
+      return client;
+    } catch (err: any) {
+      console.error('[TelegramBot] MTProto start failed:', err?.message || err);
+      return null;
+    } finally {
+      mtprotoConnecting = null;
+    }
+  })();
+  return mtprotoConnecting;
 }
 
 async function downloadViaUrlToFile(
@@ -211,8 +232,14 @@ async function downloadViaUrlToFile(
 ): Promise<boolean> {
   return new Promise((resolve) => {
     const startTime = Date.now();
+    const failAndCleanup = () => {
+      try {
+        fs.rmSync(destPath, { force: true });
+      } catch {}
+      resolve(false);
+    };
     const visit = (url: string, redirects = 0) => {
-      if (redirects > 5) return resolve(false);
+      if (redirects > 5) return failAndCleanup();
       const client = url.startsWith('https') ? https : http;
       client
         .get(url, (res) => {
@@ -222,7 +249,7 @@ async function downloadViaUrlToFile(
           }
           if (!res.statusCode || res.statusCode >= 400) {
             res.resume();
-            return resolve(false);
+            return failAndCleanup();
           }
           const headerLen = Number(res.headers['content-length'] || 0);
           const total = headerLen || totalSizeHint || 0;
@@ -233,14 +260,23 @@ async function downloadViaUrlToFile(
             const elapsed = Math.max(0.1, (Date.now() - startTime) / 1000);
             onProgress?.(downloaded, total, downloaded / elapsed);
           });
+          res.on('error', () => {
+            stream.destroy();
+            failAndCleanup();
+          });
           res.pipe(stream);
           stream.on('finish', () => {
             stream.close();
-            resolve(fs.existsSync(destPath) && fs.statSync(destPath).size > 0);
+            const ok = fs.existsSync(destPath) && fs.statSync(destPath).size > 0;
+            if (!ok) return failAndCleanup();
+            resolve(true);
           });
-          stream.on('error', () => resolve(false));
+          stream.on('error', () => {
+            stream.destroy();
+            failAndCleanup();
+          });
         })
-        .on('error', () => resolve(false));
+        .on('error', failAndCleanup);
     };
     visit(fileUrl);
   });
@@ -254,10 +290,88 @@ async function downloadImageFromTelegram(bot: any, fileId: string, prefix: strin
     const destName = `${prefix}-${Date.now()}-${crypto.randomBytes(3).toString('hex')}${safeExt}`;
     const destPath = path.join(getUploadsDir(), destName);
     const ok = await downloadViaUrlToFile(fileLink, destPath, 0);
-    return ok ? `/uploads/${destName}` : null;
+    if (ok) {
+      await saveFileToGridFS(destPath, destName, `image/${safeExt.replace('.', '')}`);
+      return `/uploads/${destName}`;
+    }
+    return null;
   } catch {
     return null;
   }
+}
+
+export async function recoverTelegramFileToDisk(
+  meta: { fileId?: string; chatId?: number | string; messageId?: number },
+  destPath: string
+): Promise<boolean> {
+  const filename = path.basename(destPath);
+  const existingLock = telegramRecoverLocks.get(filename);
+  if (existingLock) return existingLock;
+
+  const task = (async () => {
+    const tmpPath = `${destPath}.tg.part`;
+    try {
+      if (fs.existsSync(destPath) && fs.statSync(destPath).size > 0) return true;
+      const dir = path.dirname(destPath);
+      if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+
+      if (!botInstance) {
+        initTelegramBot();
+      }
+      const bot = botInstance;
+      const token = currentBotToken || (process.env.TELEGRAM_BOT_TOKEN || db.getData().settings.telegramBotToken || '').trim();
+
+      let recovered = false;
+      if (bot && meta.fileId) {
+        try {
+          const fileLink: string = await bot.getFileLink(meta.fileId);
+          recovered = await downloadViaUrlToFile(fileLink, tmpPath, 0);
+        } catch {
+          recovered = false;
+        }
+      }
+
+      if (!recovered && token && meta.messageId) {
+        const client = await ensureMtprotoClient(token);
+        if (client) {
+          try {
+            let messages = await client
+              .getMessages(meta.chatId !== undefined ? (meta.chatId as any) : undefined, { ids: [meta.messageId] })
+              .catch(() => [] as any[]);
+            if (!messages?.[0]?.media && meta.chatId !== undefined) {
+              messages = await client.getMessages(undefined as any, { ids: [meta.messageId] }).catch(() => [] as any[]);
+            }
+            const tgMsg = messages?.[0];
+            if (tgMsg?.media) {
+              await client.downloadMedia(tgMsg, { outputFile: tmpPath });
+              recovered = fs.existsSync(tmpPath) && fs.statSync(tmpPath).size > 0;
+            }
+          } catch (err: any) {
+            console.error('[TelegramBot] Recovery MTProto error:', err?.message || err);
+            recovered = false;
+          }
+        }
+      }
+
+      if (recovered && fs.existsSync(tmpPath) && fs.statSync(tmpPath).size > 0) {
+        fs.renameSync(tmpPath, destPath);
+        void saveFileToGridFS(destPath, filename, 'application/vnd.android.package-archive');
+        return true;
+      }
+      fs.rmSync(tmpPath, { force: true });
+      return false;
+    } catch {
+      try {
+        fs.rmSync(tmpPath, { force: true });
+      } catch {}
+      return false;
+    } finally {
+      telegramRecoverLocks.delete(filename);
+    }
+  })();
+
+  telegramRecoverLocks.set(filename, task);
+  return task;
 }
 
 export function initTelegramBot(): { success: boolean; message: string; botUser?: string } {
@@ -770,6 +884,7 @@ function setupBotHandlers(bot: any, botToken: string) {
         session.fileSizeBytes = actualSize;
         session.fileSizeStr = formatBytes(actualSize);
         session.localUploadUrl = `/uploads/${safeFileName}`;
+        void saveFileToGridFS(destPath, safeFileName, mime || 'application/vnd.android.package-archive');
 
         const siteDirectLink = `${getSiteOrigin()}${session.localUploadUrl}`;
         await safeEditMessage(
@@ -780,6 +895,9 @@ function setupBotHandlers(bot: any, botToken: string) {
           { parse_mode: 'Markdown', disable_web_page_preview: true }
         );
       } else {
+        try {
+          fs.rmSync(destPath, { force: true });
+        } catch {}
         await safeEditMessage(
           bot,
           chatId,
@@ -1040,6 +1158,10 @@ async function publishAppToWebsite(bot: any, chatId: number, session: UploadWiza
         tag: 'RECOMMENDED',
         size: session.fileSizeStr,
         url: session.localUploadUrl,
+        storedFilename: path.basename(session.localUploadUrl),
+        telegramFileId: session.fileId,
+        telegramChatId: session.chatId,
+        telegramMessageId: session.messageId,
       });
     }
     if (session.externalUrl) {

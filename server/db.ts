@@ -1,5 +1,6 @@
 import fs from 'fs';
 import path from 'path';
+import { MongoClient, Db } from 'mongodb';
 import { hashPassword } from './auth.js';
 import { AppItem, Category, Banner, NewsArticle, AppComment, SiteSettings, ActivityLog } from '../src/types.js';
 
@@ -771,44 +772,103 @@ Here is our curated review of the top 5 mobile Web3 wallets tested on Android:
   };
 }
 
+interface StoreStateDocument {
+  _id: string;
+  payload: DatabaseSchema;
+  updatedAt: string;
+}
+
 class DatabaseManager {
   private data: DatabaseSchema;
   private initialized = false;
+  private initPromise: Promise<void> | null = null;
+  private mongoClient: MongoClient | null = null;
+  private mongoDb: Db | null = null;
+  private mongoWriteQueue: Promise<void> = Promise.resolve();
 
   constructor() {
     this.data = getInitialData();
   }
 
-  public init() {
-    if (this.initialized) return;
-
+  private loadFromLocalDisk(): DatabaseSchema | null {
     try {
-      if (!fs.existsSync(DATA_DIR)) {
-        fs.mkdirSync(DATA_DIR, { recursive: true });
-      }
-
       if (fs.existsSync(DB_FILE)) {
         const fileContent = fs.readFileSync(DB_FILE, 'utf-8');
         const parsed = JSON.parse(fileContent);
-        // Merge with initial data to ensure all keys exist
-        this.data = {
-          ...getInitialData(),
+        const defaults = getInitialData();
+        return {
+          ...defaults,
           ...parsed,
-          settings: { ...getInitialData().settings, ...(parsed.settings || {}) },
+          settings: { ...defaults.settings, ...(parsed.settings || {}) },
         };
-      } else {
-        this.data = getInitialData();
-        this.save();
       }
     } catch (err) {
-      console.warn('Error reading db.json, using in-memory state:', err);
-      this.data = getInitialData();
+      console.warn('Error reading local db.json:', err);
     }
-
-    this.initialized = true;
+    return null;
   }
 
-  public save() {
+  public async init(): Promise<void> {
+    if (this.initialized) return;
+    if (this.initPromise) return this.initPromise;
+
+    this.initPromise = (async () => {
+      const localData = this.loadFromLocalDisk();
+      if (localData) {
+        this.data = localData;
+      }
+
+      const mongoUri = (process.env.MONGODB_URI || '').trim();
+      const mongoDbName = (process.env.MONGODB_DB_NAME || 'ashapk').trim() || 'ashapk';
+
+      if (mongoUri) {
+        try {
+          const client = new MongoClient(mongoUri, {
+            serverSelectionTimeoutMS: 8000,
+            maxPoolSize: 10,
+          });
+          await client.connect();
+          const dbInstance = client.db(mongoDbName);
+          await dbInstance.command({ ping: 1 });
+          this.mongoClient = client;
+          this.mongoDb = dbInstance;
+
+          const col = dbInstance.collection<StoreStateDocument>('store_state');
+          const remoteDoc = await col.findOne({ _id: 'main' });
+          const defaults = getInitialData();
+
+          if (remoteDoc && remoteDoc.payload) {
+            this.data = {
+              ...defaults,
+              ...remoteDoc.payload,
+              settings: { ...defaults.settings, ...(remoteDoc.payload.settings || {}) },
+            };
+            this.writeLocalDisk();
+            console.log(`[AshApk] MongoDB connected (${mongoDbName}): loaded ${this.data.apps.length} apps.`);
+          } else {
+            await col.updateOne(
+              { _id: 'main' },
+              { $set: { payload: this.data, updatedAt: new Date().toISOString() } },
+              { upsert: true }
+            );
+            console.log(`[AshApk] MongoDB connected (${mongoDbName}): seeded initial catalog.`);
+          }
+        } catch (err: any) {
+          console.error('[AshApk] MongoDB connection error (falling back to local db.json):', err?.message || err);
+        }
+      } else {
+        if (!localData) {
+          this.writeLocalDisk();
+        }
+      }
+
+      this.initialized = true;
+    })();
+
+    return this.initPromise;
+  }
+
+  private writeLocalDisk() {
     try {
       if (!fs.existsSync(DATA_DIR)) {
         fs.mkdirSync(DATA_DIR, { recursive: true });
@@ -821,13 +881,47 @@ class DatabaseManager {
     }
   }
 
+  public save() {
+    this.writeLocalDisk();
+    if (this.mongoDb) {
+      const snapshot = JSON.parse(JSON.stringify(this.data)) as DatabaseSchema;
+      const mongoDbRef = this.mongoDb;
+      this.mongoWriteQueue = this.mongoWriteQueue
+        .then(async () => {
+          await mongoDbRef.collection<StoreStateDocument>('store_state').updateOne(
+            { _id: 'main' },
+            { $set: { payload: snapshot, updatedAt: new Date().toISOString() } },
+            { upsert: true }
+          );
+        })
+        .catch((err) => {
+          console.error('[AshApk] MongoDB save error:', err?.message || err);
+        });
+    }
+  }
+
+  public async flush(): Promise<void> {
+    await this.mongoWriteQueue;
+    if (this.mongoClient) {
+      await this.mongoClient.close().catch(() => {});
+      this.mongoClient = null;
+      this.mongoDb = null;
+    }
+  }
+
+  public getMongoDb(): Db | null {
+    return this.mongoDb;
+  }
+
+  public isMongoConnected(): boolean {
+    return Boolean(this.mongoDb);
+  }
+
   public getData(): DatabaseSchema {
-    this.init();
     return this.data;
   }
 
   public logActivity(action: string, details: string, adminUser: string) {
-    this.init();
     const newLog: ActivityLog = {
       id: `log_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
       action,

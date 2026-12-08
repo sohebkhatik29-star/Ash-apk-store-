@@ -5,7 +5,8 @@ import { createServer as createViteServer } from 'vite';
 import dotenv from 'dotenv';
 import { db } from './server/db.js';
 import { comparePassword, generateToken, requireAdminAuth, AuthRequest } from './server/auth.js';
-import { initTelegramBot, getTelegramBot } from './server/telegramBot.js';
+import { initTelegramBot, getTelegramBot, recoverTelegramFileToDisk } from './server/telegramBot.js';
+import { restoreFileFromGridFS, hasFileInGridFS } from './server/fileStorage.js';
 import { setupAdminRoutes } from './server/adminRoutes.js';
 
 dotenv.config();
@@ -58,8 +59,56 @@ function sendUploadedPackageFile(req: Request, res: Response, filePath: string, 
   return res.sendFile(filePath, { acceptRanges: true });
 }
 
-app.get('/uploads/:filename', (req: Request, res: Response) => {
-  const filePath = resolveUploadedFilePath(req.params.filename);
+function findTelegramRecoveryMeta(filename: string) {
+  const cleanName = path.basename(String(filename || '').split('?')[0]);
+  if (!cleanName) return null;
+  const apps = db.getData().apps || [];
+  for (const appItem of apps) {
+    for (const link of appItem.downloadLinks || []) {
+      const linkUrlBase = link.url ? path.basename(String(link.url).split('?')[0]) : '';
+      if (
+        (link.storedFilename === cleanName || linkUrlBase === cleanName) &&
+        (link.telegramFileId || link.telegramMessageId)
+      ) {
+        return {
+          fileId: link.telegramFileId,
+          chatId: link.telegramChatId,
+          messageId: link.telegramMessageId,
+        };
+      }
+    }
+  }
+  return null;
+}
+
+async function ensureUploadedFileOnDisk(rawFilename: string): Promise<string | null> {
+  const existing = resolveUploadedFilePath(rawFilename);
+  if (existing) return existing;
+
+  const filename = path.basename(String(rawFilename || '').split('?')[0]);
+  if (!filename || filename === '.' || filename === '..') return null;
+
+  const destPath = path.resolve(uploadsDir, filename);
+  if (!destPath.startsWith(uploadsDir + path.sep)) return null;
+
+  const restoredGridFS = await restoreFileFromGridFS(filename, destPath);
+  if (restoredGridFS && fs.existsSync(destPath)) {
+    return destPath;
+  }
+
+  const tgMeta = findTelegramRecoveryMeta(filename);
+  if (tgMeta) {
+    const recoveredTg = await recoverTelegramFileToDisk(tgMeta, destPath);
+    if (recoveredTg && fs.existsSync(destPath)) {
+      return destPath;
+    }
+  }
+
+  return null;
+}
+
+app.get('/uploads/:filename', async (req: Request, res: Response) => {
+  const filePath = await ensureUploadedFileOnDisk(req.params.filename);
   if (filePath) {
     return sendUploadedPackageFile(req, res, filePath);
   }
@@ -69,31 +118,38 @@ app.get('/uploads/:filename', (req: Request, res: Response) => {
 app.use('/uploads', express.static(uploadsDir, { acceptRanges: true }));
 app.use('/uploads', express.static(legacyUploadsDir, { acceptRanges: true }));
 
-app.get('/api/check-upload', (req: Request, res: Response) => {
+app.get('/api/check-upload', async (req: Request, res: Response) => {
   const rawUrl = String(req.query.url || '').trim();
   const cleaned = rawUrl.split('?')[0];
   if (!cleaned.startsWith('/uploads/') && !cleaned.startsWith('uploads/')) {
     return res.json({ available: true });
   }
   const filePath = resolveUploadedFilePath(cleaned);
-  if (!filePath) {
-    return res.json({ available: false });
+  if (filePath) {
+    try {
+      const stat = fs.statSync(filePath);
+      return res.json({ available: stat.isFile() && stat.size > 0, sizeBytes: stat.size });
+    } catch {
+      return res.json({ available: false });
+    }
   }
-  try {
-    const stat = fs.statSync(filePath);
-    return res.json({ available: stat.isFile() && stat.size > 0, sizeBytes: stat.size });
-  } catch {
-    return res.json({ available: false });
+  const filename = path.basename(cleaned);
+  const inGrid = await hasFileInGridFS(filename);
+  if (inGrid) {
+    return res.json({ available: true, recoverable: 'mongodb' });
   }
+  if (findTelegramRecoveryMeta(filename)) {
+    return res.json({ available: true, recoverable: 'telegram' });
+  }
+  return res.json({ available: false });
 });
-
-db.init();
 
 app.get('/api/settings', (_req: Request, res: Response) => {
   const {
     telegramBotToken: _bt,
     telegramApiId: _aid,
     telegramApiHash: _ah,
+    telegramMtprotoSession: _ms,
     telegramAdminChatId: _ac,
     gofileToken: _gt,
     ...publicSettings
@@ -158,7 +214,7 @@ app.get('/api/apps/:slug', (req: Request, res: Response) => {
   res.json({ app: appItem, relatedApps, moreFromDev });
 });
 
-app.get('/api/download/app/:slug/:linkId', (req: Request, res: Response) => {
+app.get('/api/download/app/:slug/:linkId', async (req: Request, res: Response) => {
   const data = db.getData();
   const { slug, linkId } = req.params;
   const appItem = data.apps.find((a: any) => a.slug === slug || a.id === slug);
@@ -174,9 +230,12 @@ app.get('/api/download/app/:slug/:linkId', (req: Request, res: Response) => {
   const safeFilename = `${appItem.slug}-${String(link.version).replace(/[^a-z0-9.]/gi, '-')}${packageExt}`.toLowerCase();
 
   if (cleanUrl.startsWith('/uploads/') || cleanUrl.startsWith('uploads/')) {
-    const filePath = resolveUploadedFilePath(cleanUrl);
+    const filePath = await ensureUploadedFileOnDisk(cleanUrl);
     if (filePath) {
       return sendUploadedPackageFile(req, res, filePath, safeFilename);
+    }
+    if (link.telegramFileId) {
+      return res.redirect(`/api/download/telegram/${encodeURIComponent(link.telegramFileId)}/${encodeURIComponent(safeFilename)}`);
     }
     return res.status(404).send(`Uploaded APK file for "${appItem.title}" was not found on server storage. Please re-upload it in Admin or use a persistent external link.`);
   }
@@ -279,6 +338,7 @@ app.get('/api/admin/apps', requireAdminAuth, (_req: AuthRequest, res: Response) 
 setupAdminRoutes(app, uploadsDir);
 
 async function startServer() {
+  await db.init();
   if (process.env.NODE_ENV !== 'production') {
     const vite = await createViteServer({ server: { middlewareMode: true }, appType: 'spa' });
     app.use(vite.middlewares);
@@ -294,5 +354,12 @@ async function startServer() {
     initTelegramBot();
   });
 }
+
+const shutdown = async () => {
+  await db.flush().catch(() => {});
+  process.exit(0);
+};
+process.on('SIGTERM', shutdown);
+process.on('SIGINT', shutdown);
 
 startServer();

@@ -9,6 +9,10 @@ export interface DownloadLink {
   size: string;
   url: string;
   note?: string;
+  storedFilename?: string;
+  telegramFileId?: string;
+  telegramChatId?: number | string;
+  telegramMessageId?: number;
 }
 
 export interface AppItem {
@@ -101,6 +105,7 @@ export interface SiteSettings {
   telegramAdminChatId?: string;
   telegramApiId?: string;
   telegramApiHash?: string;
+  telegramMtprotoSession?: string;
   gofileToken?: string;
   telegramStorageChannelId?: string;
   contactEmail: string;
