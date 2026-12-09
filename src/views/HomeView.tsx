@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Sparkles, Gamepad2, Grid, ChevronRight, Layers, Flame, ShieldCheck, PackageOpen } from 'lucide-react';
+import { Sparkles, Gamepad2, Grid, ChevronRight, Flame, ShieldCheck, PackageOpen } from 'lucide-react';
 import { BannerSlider } from '../components/BannerSlider.js';
 import { AppCard } from '../components/AppCard.js';
 import { AdSlot } from '../components/AdSlot.js';
@@ -91,34 +91,6 @@ export const HomeView: React.FC<HomeViewProps> = ({ settings, onSelectApp, onNav
       )}
 
       {adsOn && <AdSlot html={settings?.adInContentHtml} label="In-Content Ad" />}
-
-      <section>
-        <div className="flex items-center justify-between mb-3 px-1">
-          <div className="flex items-center gap-2">
-            <Layers className="w-5 h-5 text-indigo-500" />
-            <h2 className="text-base sm:text-lg font-extrabold text-slate-800 tracking-tight">{t('mustHaveCollections')}</h2>
-          </div>
-          <button onClick={() => onNavigate('collections')} className="flex items-center gap-0.5 text-xs sm:text-sm font-bold text-emerald-600 hover:underline cursor-pointer">
-            <span>{t('more')}</span><ChevronRight className="w-4 h-4" />
-          </button>
-        </div>
-        <div className="grid grid-cols-2 sm:grid-cols-2 md:grid-cols-4 gap-3 sm:gap-4">
-          {[
-            { title: 'Born for Battle', count: 'Action & Combat', gradient: 'from-blue-600/20 to-indigo-700/30 border-blue-500/30', query: 'action', image: 'https://images.unsplash.com/photo-1519074069444-1ba4ea16e6f1?w=400&auto=format&fit=crop&q=80' },
-            { title: 'Tools & Utilities', count: 'High Productivity', gradient: 'from-emerald-600/20 to-teal-700/30 border-emerald-500/30', query: 'tools', image: 'https://images.unsplash.com/photo-1574717024653-61fd2cf4d44d?w=400&auto=format&fit=crop&q=80' },
-            { title: 'Arcade & Casual', count: 'Fast & Fun', gradient: 'from-amber-600/20 to-orange-700/30 border-amber-500/30', query: 'arcade', image: 'https://images.unsplash.com/photo-1550745165-9bc0b252726f?w=400&auto=format&fit=crop&q=80' },
-            { title: 'Audio & Video', count: 'Media Players', gradient: 'from-purple-600/20 to-pink-700/30 border-purple-500/30', query: 'music-audio', image: 'https://images.unsplash.com/photo-1542751371-adc38448a05e?w=400&auto=format&fit=crop&q=80' },
-          ].map((col, idx) => (
-            <div key={idx} onClick={() => onNavigate('browse', col.query)} className={`rounded-2xl p-4 bg-gradient-to-br ${col.gradient} border relative overflow-hidden group cursor-pointer hover:shadow-md transition-all flex flex-col justify-between h-32`}>
-              <div className="flex justify-between items-start">
-                <span className="font-bold text-[10px] sm:text-xs px-2 py-0.5 rounded-full bg-white/80 text-slate-800">{col.count}</span>
-                <img src={col.image} alt={col.title} referrerPolicy="no-referrer" className="w-10 h-10 rounded-lg object-cover shadow-xs group-hover:scale-110 transition-transform" />
-              </div>
-              <h3 className="font-extrabold text-sm text-slate-900 line-clamp-2 group-hover:text-emerald-500 transition-colors">{col.title}</h3>
-            </div>
-          ))}
-        </div>
-      </section>
 
       {latestApps.length > 0 && (
         <section>
