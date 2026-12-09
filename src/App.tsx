@@ -52,8 +52,11 @@ function buildPathForRoute(view: string, param?: string): string {
 function getInitialRoute(): { view: string; param?: string } {
   if (typeof window === 'undefined') return { view: 'home' };
   const hash = window.location.hash || '';
-  if (hash.startsWith('#/')) {
-    return parseRouteParts(hash.slice(1));
+  if (hash.length > 1 && hash.startsWith('#')) {
+    const parsedFromHash = parseRouteParts(hash.replace(/^#\/?/, ''));
+    if (parsedFromHash.view !== 'home' || hash.startsWith('#/')) {
+      return parsedFromHash;
+    }
   }
   return parseRouteParts(window.location.pathname);
 }
@@ -89,13 +92,15 @@ export default function App() {
   useEffect(() => {
     const syncRouteFromLocation = () => {
       const hash = window.location.hash || '';
-      if (hash.startsWith('#/')) {
-        const legacy = parseRouteParts(hash.slice(1));
-        const cleanPath = buildPathForRoute(legacy.view, legacy.param);
-        window.history.replaceState({}, '', cleanPath);
-        setCurrentView(legacy.view);
-        setViewParam(legacy.param);
-        return;
+      if (hash.length > 1 && hash.startsWith('#')) {
+        const legacy = parseRouteParts(hash.replace(/^#\/?/, ''));
+        if (legacy.view !== 'home' || hash.startsWith('#/')) {
+          const cleanPath = buildPathForRoute(legacy.view, legacy.param);
+          window.history.replaceState({}, '', cleanPath);
+          setCurrentView(legacy.view);
+          setViewParam(legacy.param);
+          return;
+        }
       }
 
       const next = parseRouteParts(window.location.pathname);
