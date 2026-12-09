@@ -269,11 +269,6 @@ function buildDefaultSeo(pathname: string, origin: string): ResolvedSeoData {
     name: siteName,
     url: origin,
     description: siteDesc,
-    potentialAction: {
-      '@type': 'SearchAction',
-      target: `${origin}/browse`,
-      'query-input': 'required name=search_term_string',
-    },
   };
 
   const linksList = publishedApps
@@ -389,7 +384,8 @@ export function buildRobotsTxt(origin: string): string {
     'Allow: /',
     'Disallow: /admin',
     'Disallow: /downloads',
-    'Disallow: /api/',
+    'Disallow: /api/admin',
+    'Disallow: /api/download',
     '',
     `Sitemap: ${origin}/sitemap.xml`,
     '',

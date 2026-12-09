@@ -433,6 +433,9 @@ async function startServer() {
     const distPath = path.join(process.cwd(), 'dist');
     const distIndexPath = path.join(distPath, 'index.html');
     const cachedDistHtml = fs.existsSync(distIndexPath) ? fs.readFileSync(distIndexPath, 'utf-8') : '';
+    app.get('/index.html', (_req: Request, res: Response) => {
+      return res.redirect(301, '/');
+    });
     app.use(express.static(distPath, { index: false }));
     app.get('*', (req: Request, res: Response) => {
       if (req.path.startsWith('/api/') || req.path.startsWith('/uploads/')) {
