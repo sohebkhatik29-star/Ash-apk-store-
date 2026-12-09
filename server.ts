@@ -380,7 +380,7 @@ setupAdminRoutes(app, uploadsDir);
 app.get('/robots.txt', (req: Request, res: Response) => {
   const origin = resolveRequestOrigin(req);
   res.setHeader('Content-Type', 'text/plain; charset=utf-8');
-  res.setHeader('Cache-Control', 'public, max-age=3600');
+  res.setHeader('Cache-Control', 'no-cache, max-age=0, must-revalidate');
   res.send(buildRobotsTxt(origin));
 });
 
