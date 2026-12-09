@@ -5,6 +5,7 @@ interface AshApkLogoProps {
   showText?: boolean;
   className?: string;
   subtitle?: string;
+  siteName?: string;
 }
 
 export const AshApkLogo: React.FC<AshApkLogoProps> = ({
@@ -12,6 +13,7 @@ export const AshApkLogo: React.FC<AshApkLogoProps> = ({
   showText = true,
   className = '',
   subtitle,
+  siteName,
 }) => {
   const iconSizes = {
     sm: 'w-7 h-7',
@@ -27,6 +29,8 @@ export const AshApkLogo: React.FC<AshApkLogoProps> = ({
     xl: 'text-3xl',
   };
 
+  const resolvedName = (siteName || '').trim() || 'AshApk';
+
   return (
     <div className={`flex items-center gap-2.5 ${className}`}>
       {/* Site Emblem Icon */}
@@ -35,7 +39,7 @@ export const AshApkLogo: React.FC<AshApkLogoProps> = ({
       >
         <img
           src="/site-icon.png"
-          alt="AshApk Logo"
+          alt={`${resolvedName} Logo`}
           className="w-full h-full object-cover"
         />
       </div>
@@ -47,8 +51,14 @@ export const AshApkLogo: React.FC<AshApkLogoProps> = ({
             <span
               className={`font-black ${textSizes[size]} tracking-tight leading-none text-slate-900 dark:text-white flex items-center`}
             >
-              <span className="text-emerald-600 dark:text-emerald-400">Ash</span>
-              <span>Apk</span>
+              {resolvedName.toLowerCase() === 'ashapk' ? (
+                <>
+                  <span className="text-emerald-600 dark:text-emerald-400">Ash</span>
+                  <span>Apk</span>
+                </>
+              ) : (
+                <span className="text-slate-900 dark:text-white">{resolvedName}</span>
+              )}
             </span>
             <span className="text-[10px] font-extrabold px-1.5 py-0.5 rounded bg-amber-400/20 text-amber-600 dark:text-amber-400 border border-amber-400/40 uppercase tracking-widest scale-90 origin-left">
               CLASSIC

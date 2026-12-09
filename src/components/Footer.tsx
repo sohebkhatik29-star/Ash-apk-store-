@@ -18,7 +18,7 @@ export const Footer: React.FC<FooterProps> = ({ settings, onNavigate }) => {
         <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-8 mb-8">
           {/* Col 1: Brand info */}
           <div className="space-y-3">
-            <AshApkLogo size="md" />
+            <AshApkLogo size="md" siteName={settings?.siteName} />
             <p className="text-xs leading-relaxed text-slate-500 dark:text-slate-400">
               {settings?.description || 'Your premier source for verified, secure Android Mod APKs, Games, and Utilities without malicious clutter.'}
             </p>
@@ -44,7 +44,7 @@ export const Footer: React.FC<FooterProps> = ({ settings, onNavigate }) => {
                   onClick={() => onNavigate('about')}
                   className="hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors cursor-pointer"
                 >
-                  {t('aboutUs')} AshApk
+                  {t('aboutUs')} {settings?.siteName || 'AshApk'}
                 </button>
               </li>
               <li>
@@ -65,7 +65,7 @@ export const Footer: React.FC<FooterProps> = ({ settings, onNavigate }) => {
               </li>
               <li>
                 <a
-                  href={`mailto:${settings?.contactEmail || 'support@ashapk.com'}`}
+                  href={`mailto:${(settings?.contactEmail || 'support@ashapk.com').trim()}`}
                   className="hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors"
                 >
                   Contact / Report Broken Link
@@ -130,7 +130,7 @@ export const Footer: React.FC<FooterProps> = ({ settings, onNavigate }) => {
 
         {/* Bottom bar */}
         <div className="pt-6 border-t border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row items-center justify-between gap-3 text-center sm:text-left text-slate-400 text-xs">
-          <p>© Copyright 2026 AshApk. {t('rightsReserved')}</p>
+          <p>© Copyright 2026 {settings?.siteName || 'AshApk'}. {t('rightsReserved')}</p>
           <div className="flex items-center gap-1">
             <span>Classic Design • High performance & fast downloads</span>
           </div>

@@ -65,7 +65,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             onClick={() => onNavigate('home')}
             className="flex items-center group text-left cursor-pointer"
           >
-            <AshApkLogo size="md" />
+            <AshApkLogo size="md" siteName={settings?.siteName} />
           </button>
         </div>
 

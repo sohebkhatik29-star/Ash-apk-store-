@@ -184,12 +184,14 @@ app.get('/api/apps', (req: Request, res: Response) => {
   const data = db.getData();
   const type = req.query.type as string | undefined;
   const category = req.query.category as string | undefined;
+  const tag = req.query.tag as string | undefined;
   const search = req.query.search as string | undefined;
   const sort = (req.query.sort as string) || 'newest';
   const page = Math.max(1, parseInt(req.query.page as string, 10) || 1);
   const limit = Math.max(1, Math.min(60, parseInt(req.query.limit as string, 10) || 16));
   let results = data.apps.filter((app: any) => app.status === 'published');
   if (type && type !== 'all') results = results.filter((app: any) => app.type === type);
+  if (tag === 'paid') results = results.filter((app: any) => Boolean(app.isPaidFree));
   if (category && category !== 'all') {
     results = results.filter((app: any) =>
       app.category.toLowerCase() === category.toLowerCase() ||
@@ -298,6 +300,43 @@ app.get('/api/download/telegram/:fileId/:filename?', async (req: Request, res: R
 app.get('/api/comments/:appId', (req: Request, res: Response) => {
   const comments = db.getData().comments.filter((c: any) => c.appId === req.params.appId).sort((a: any, b: any) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
   res.json(comments);
+});
+
+app.post('/api/comments/:appId', async (req: Request, res: Response) => {
+  const data = db.getData();
+  if (data.settings?.allowComments === false) {
+    return res.status(403).json({ error: 'Comments are currently disabled' });
+  }
+  const appItem = data.apps.find((a: any) => a.id === req.params.appId || a.slug === req.params.appId);
+  if (!appItem) {
+    return res.status(404).json({ error: 'App not found' });
+  }
+  const authorName = String(req.body?.authorName || '').trim().slice(0, 60);
+  const content = String(req.body?.content || '').trim().slice(0, 1000);
+  const rawRating = Number(req.body?.rating);
+  const rating = Number.isFinite(rawRating) ? Math.min(5, Math.max(1, Math.round(rawRating))) : 5;
+
+  if (!authorName || !content) {
+    return res.status(400).json({ error: 'Name and review text are required' });
+  }
+
+  const newComment = {
+    id: `comm_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
+    appId: appItem.id,
+    authorName,
+    rating,
+    content,
+    createdAt: new Date().toISOString(),
+    likes: 0,
+  };
+
+  data.comments.unshift(newComment);
+  const prevTotal = Number(appItem.totalRatings) || 0;
+  const prevRating = Number(appItem.rating) || 4.5;
+  appItem.totalRatings = prevTotal + 1;
+  appItem.rating = Number((((prevRating * prevTotal) + rating) / (prevTotal + 1)).toFixed(1));
+  await db.saveAndSync();
+  return res.status(201).json(newComment);
 });
 
 app.post('/api/admin/login', (req: Request, res: Response) => {

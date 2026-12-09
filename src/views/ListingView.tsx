@@ -32,6 +32,10 @@ export const ListingView: React.FC<ListingViewProps> = ({
   const [loadingMore, setLoadingMore] = useState(false);
 
   useEffect(() => {
+    setSelectedCategory(initialCategory || 'all');
+  }, [initialCategory, typeFilter]);
+
+  useEffect(() => {
     async function loadCats() {
       try {
         const cats = await fetchCategories();

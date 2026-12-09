@@ -162,7 +162,7 @@ export const StaticPagesView: React.FC<StaticPagesViewProps> = ({ page, settings
               <div className="p-4 rounded-2xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-900 dark:text-emerald-200 flex items-center gap-3">
                 <Mail className="w-5 h-5 text-emerald-600 shrink-0" />
                 <span className="font-semibold text-xs">
-                  {isHi ? 'DMCA नोटिस यहां भेजें:' : 'Direct DMCA Notices To:'} <span className="underline font-bold">{settings?.contactEmail || 'dmca@liteapk.com'}</span>
+                  {isHi ? 'DMCA नोटिस यहां भेजें:' : 'Direct DMCA Notices To:'} <span className="underline font-bold">{(settings?.contactEmail || 'support@ashapk.com').trim()}</span>
                 </span>
               </div>
             </div>

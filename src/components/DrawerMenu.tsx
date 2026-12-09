@@ -42,7 +42,7 @@ export const DrawerMenu: React.FC<DrawerMenuProps> = ({
 
       <div className="relative w-72 max-w-[85vw] bg-white h-full shadow-2xl flex flex-col z-10 animate-in slide-in-from-left duration-200">
         <div className="bg-emerald-600 text-white p-4 border-b border-emerald-700 flex items-center justify-between">
-          <AshApkLogo size="sm" />
+          <AshApkLogo size="sm" siteName={settings?.siteName} />
           <button
             id="btn-close-drawer"
             onClick={onClose}
@@ -106,7 +106,7 @@ export const DrawerMenu: React.FC<DrawerMenuProps> = ({
         </div>
 
         <div className="p-4 border-t border-slate-200 text-xs text-slate-500 bg-slate-50">
-          <p className="font-semibold text-slate-700">AshApk Platform</p>
+          <p className="font-semibold text-slate-700">{settings?.siteName || 'AshApk'} Platform</p>
           <p className="mt-0.5">{t('safeBadgeNotice')}</p>
         </div>
       </div>

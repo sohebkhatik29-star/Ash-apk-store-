@@ -54,9 +54,10 @@ export const AppDetailView: React.FC<AppDetailViewProps> = ({ slug, onNavigate, 
 
   const handleShareApp = async () => {
     if (!app) return;
+    const siteName = settings?.siteName || 'AshApk';
     const shareData = {
-      title: `${app.title} ${app.version} - AshApk`,
-      text: app.shortDescription || `Download ${app.title} APK safely on AshApk`,
+      title: `${app.title} ${app.version} - ${siteName}`,
+      text: app.shortDescription || `Download ${app.title} APK safely on ${siteName}`,
       url: window.location.href,
     };
     try {
@@ -299,6 +300,26 @@ export const AppDetailView: React.FC<AppDetailViewProps> = ({ slug, onNavigate, 
               }}
               className="space-y-2 pt-2 border-t border-slate-100"
             >
+              <div className="flex items-center gap-1.5">
+                <span className="text-xs font-bold text-slate-500 mr-1">Rating:</span>
+                {[1, 2, 3, 4, 5].map((starVal) => (
+                  <button
+                    key={starVal}
+                    type="button"
+                    onClick={() => setReviewRating(starVal)}
+                    aria-label={`Rate ${starVal} stars`}
+                    className="p-0.5 cursor-pointer"
+                  >
+                    <Star
+                      className={`w-5 h-5 ${
+                        starVal <= reviewRating
+                          ? 'text-amber-400 fill-amber-400'
+                          : 'text-slate-300'
+                      }`}
+                    />
+                  </button>
+                ))}
+              </div>
               <input value={authorName} onChange={(e) => setAuthorName(e.target.value)} placeholder={t('yourName')} className="w-full p-2 rounded-xl border border-slate-200 text-sm" />
               <textarea value={reviewContent} onChange={(e) => setReviewContent(e.target.value)} placeholder={t('yourReviewPlaceholder')} rows={3} className="w-full p-2 rounded-xl border border-slate-200 text-sm" />
               <button type="submit" disabled={submittingReview} className="px-4 py-2 bg-emerald-600 text-white rounded-xl text-sm font-bold cursor-pointer">{submittingReview ? t('submitting') : t('submitReview')}</button>

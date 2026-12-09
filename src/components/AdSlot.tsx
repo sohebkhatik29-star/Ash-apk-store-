@@ -36,7 +36,7 @@ export const AdSlot: React.FC<AdSlotProps> = ({
     const scripts = el.querySelectorAll('script');
     scripts.forEach((oldScript) => {
       const newScript = document.createElement('script');
-      Array.from(oldScript.attributes).forEach((attr) => {
+      (Array.from(oldScript.attributes) as Attr[]).forEach((attr) => {
         newScript.setAttribute(attr.name, attr.value);
       });
       if (oldScript.src) {
