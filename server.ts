@@ -150,6 +150,10 @@ app.get('/api/check-upload', async (req: Request, res: Response) => {
   return res.json({ available: false });
 });
 
+app.get('/api/health', (_req: Request, res: Response) => {
+  res.json({ ok: true, mongoConnected: db.isMongoConnected() });
+});
+
 app.get('/api/settings', (_req: Request, res: Response) => {
   const {
     telegramBotToken: _bt,

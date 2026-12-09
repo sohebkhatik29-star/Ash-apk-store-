@@ -847,6 +847,11 @@ class DatabaseManager {
     }
   }
 
+  public async saveAndSync(): Promise<void> {
+    this.save();
+    await this.mongoWriteQueue;
+  }
+
   public async flush(): Promise<void> {
     await this.mongoWriteQueue;
     if (this.mongoClient) {

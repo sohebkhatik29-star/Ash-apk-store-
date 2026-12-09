@@ -89,7 +89,7 @@ export function setupAdminRoutes(app: Express, uploadsDir: string) {
     limits: { fileSize: MAX_CHUNK_BYTES, files: 1 },
   });
 
-  app.put('/api/admin/profile', requireAdminAuth, (req: AuthRequest, res: Response) => {
+  app.put('/api/admin/profile', requireAdminAuth, async (req: AuthRequest, res: Response) => {
     const data = db.getData();
     const user = data.adminUsers.find((u: any) => u.id === req.user?.id);
     if (!user) return res.status(404).json({ error: 'User not found' });
@@ -97,7 +97,7 @@ export function setupAdminRoutes(app: Express, uploadsDir: string) {
     if (username) user.username = String(username).trim();
     if (email) user.email = String(email).trim();
     if (newPassword && String(newPassword).length >= 6) user.passwordHash = hashPassword(String(newPassword));
-    db.save();
+    await db.saveAndSync();
     res.json({ id: user.id, username: user.username, email: user.email, role: user.role });
   });
 
@@ -271,7 +271,7 @@ export function setupAdminRoutes(app: Express, uploadsDir: string) {
     res.json(db.getData().settings);
   });
 
-  app.put('/api/admin/settings', requireAdminAuth, (req: AuthRequest, res: Response) => {
+  app.put('/api/admin/settings', requireAdminAuth, async (req: AuthRequest, res: Response) => {
     const data = db.getData();
     const preservedSession = data.settings.telegramMtprotoSession;
     const body = { ...(req.body || {}) };
@@ -283,7 +283,7 @@ export function setupAdminRoutes(app: Express, uploadsDir: string) {
     } else {
       data.settings = { ...data.settings, ...body, telegramMtprotoSession: preservedSession };
     }
-    db.save();
+    await db.saveAndSync();
     res.json(data.settings);
   });
 
