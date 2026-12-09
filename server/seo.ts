@@ -1,6 +1,6 @@
 import type { Request } from 'express';
 import { db } from './db.js';
-import type { AppItem, NewsArticle } from '../src/types.js';
+import type { AppItem } from '../src/types.js';
 
 function escapeHtml(value: unknown): string {
   return String(value ?? '')
@@ -202,54 +202,6 @@ function buildAppSeo(appItem: AppItem, origin: string, siteName: string): Resolv
   };
 }
 
-function buildNewsSeo(article: NewsArticle, origin: string, siteName: string): ResolvedSeoData {
-  const title = `${article.title} - ${siteName}`;
-  const description = stripMarkdown(article.summary || article.content || '').slice(0, 160);
-  const canonicalUrl = `${origin}/news_detail/${encodeURIComponent(article.slug)}`;
-  const imageUrl = toAbsoluteUrl(origin, article.image);
-
-  const jsonLd: Record<string, unknown> = {
-    '@context': 'https://schema.org',
-    '@type': 'Article',
-    headline: article.title,
-    description,
-    datePublished: article.publishedAt,
-    mainEntityOfPage: canonicalUrl,
-    author: {
-      '@type': 'Person',
-      name: article.author || siteName,
-    },
-    publisher: {
-      '@type': 'Organization',
-      name: siteName,
-      url: origin,
-    },
-  };
-  if (imageUrl) jsonLd.image = imageUrl;
-
-  const noscriptHtml = `
-    <noscript id="seo-fallback">
-      <main style="max-width:760px;margin:24px auto;padding:16px;font-family:sans-serif;color:#0f172a;">
-        <h1>${escapeHtml(article.title)}</h1>
-        <p>${escapeHtml(description)}</p>
-        <p><a href="${escapeHtml(origin)}/news">All ${escapeHtml(siteName)} News &amp; Guides</a></p>
-      </main>
-    </noscript>
-  `;
-
-  return {
-    title,
-    description,
-    canonicalUrl,
-    siteName,
-    ogType: 'article',
-    imageUrl,
-    robots: 'index, follow',
-    jsonLd,
-    noscriptHtml,
-  };
-}
-
 function buildDefaultSeo(pathname: string, origin: string): ResolvedSeoData {
   const data = db.getData();
   const settings = data.settings;
@@ -271,10 +223,6 @@ function buildDefaultSeo(pathname: string, origin: string): ResolvedSeoData {
     apps: {
       title: `Android Apps & Mod APKs Download - ${siteName}`,
       desc: `Download verified Android apps, tools, music & entertainment MOD APKs safely on ${siteName}.`,
-    },
-    news: {
-      title: `Android APK Guides & News - ${siteName}`,
-      desc: `Read Android gaming guides, app update notes, and MOD tutorials on ${siteName}.`,
     },
     browse: {
       title: `Browse All Android APKs & Games - ${siteName}`,
@@ -376,20 +324,6 @@ export function resolveSeoForPath(rawPathname: string, origin: string): Resolved
     }
   }
 
-  if (cleanPath.startsWith('/news_detail/')) {
-    const rawSlug = cleanPath.slice('/news_detail/'.length);
-    let decodedSlug = rawSlug;
-    try {
-      decodedSlug = decodeURIComponent(rawSlug);
-    } catch {
-      decodedSlug = rawSlug;
-    }
-    const article = data.news.find((n) => n.slug === decodedSlug || n.id === decodedSlug);
-    if (article) {
-      return buildNewsSeo(article, origin, siteName);
-    }
-  }
-
   return buildDefaultSeo(cleanPath, origin);
 }
 
@@ -476,7 +410,6 @@ export function buildSitemapXml(origin: string): string {
     { loc: `${origin}/`, changefreq: 'daily', priority: '1.0' },
     { loc: `${origin}/games`, changefreq: 'daily', priority: '0.8' },
     { loc: `${origin}/apps`, changefreq: 'daily', priority: '0.8' },
-    { loc: `${origin}/news`, changefreq: 'weekly', priority: '0.7' },
     { loc: `${origin}/browse`, changefreq: 'daily', priority: '0.7' },
     { loc: `${origin}/about`, changefreq: 'monthly', priority: '0.4' },
     { loc: `${origin}/faq`, changefreq: 'monthly', priority: '0.4' },
@@ -494,19 +427,6 @@ export function buildSitemapXml(origin: string): string {
       lastmod: formatSitemapDate(appItem.updatedAt || appItem.createdAt),
       changefreq: 'weekly',
       priority: '0.9',
-    });
-  }
-
-  for (const article of data.news || []) {
-    if (!article.slug) continue;
-    const loc = `${origin}/news_detail/${encodeURIComponent(article.slug)}`;
-    if (seenLocs.has(loc)) continue;
-    seenLocs.add(loc);
-    urls.push({
-      loc,
-      lastmod: formatSitemapDate(article.publishedAt),
-      changefreq: 'monthly',
-      priority: '0.6',
     });
   }
 

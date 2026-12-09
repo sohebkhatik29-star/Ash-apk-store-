@@ -1,10 +1,10 @@
 import React, { useState, useEffect } from 'react';
-import { Sparkles, Gamepad2, Grid, ChevronRight, Layers, Flame, BookOpen, ShieldCheck, ArrowRight, PackageOpen } from 'lucide-react';
+import { Sparkles, Gamepad2, Grid, ChevronRight, Layers, Flame, ShieldCheck, PackageOpen } from 'lucide-react';
 import { BannerSlider } from '../components/BannerSlider.js';
 import { AppCard } from '../components/AppCard.js';
 import { AdSlot } from '../components/AdSlot.js';
-import { AppItem, Banner, NewsArticle, SiteSettings } from '../types.js';
-import { fetchApps, fetchBanners, fetchNews } from '../lib/api.js';
+import { AppItem, Banner, SiteSettings } from '../types.js';
+import { fetchApps, fetchBanners } from '../lib/api.js';
 import { useLanguage } from '../lib/i18n.js';
 
 interface HomeViewProps {
@@ -20,7 +20,6 @@ export const HomeView: React.FC<HomeViewProps> = ({ settings, onSelectApp, onNav
   const [latestApps, setLatestApps] = useState<AppItem[]>([]);
   const [allRecent, setAllRecent] = useState<AppItem[]>([]);
   const [paidForYou, setPaidForYou] = useState<AppItem[]>([]);
-  const [news, setNews] = useState<NewsArticle[]>([]);
   const [loading, setLoading] = useState(true);
 
   const adsOn = !!settings?.adsEnabled;
@@ -28,13 +27,12 @@ export const HomeView: React.FC<HomeViewProps> = ({ settings, onSelectApp, onNav
   useEffect(() => {
     async function loadData() {
       try {
-        const [bannersData, gamesRes, appsRes, allRes, paidRes, newsData] = await Promise.all([
+        const [bannersData, gamesRes, appsRes, allRes, paidRes] = await Promise.all([
           fetchBanners(),
           fetchApps({ type: 'game', limit: 8, sort: 'newest' }),
           fetchApps({ type: 'app', limit: 8, sort: 'newest' }),
           fetchApps({ limit: 12, sort: 'newest' }),
           fetchApps({ tag: 'paid', limit: 4 }),
-          fetchNews(),
         ]);
 
         setBanners(bannersData);
@@ -42,7 +40,6 @@ export const HomeView: React.FC<HomeViewProps> = ({ settings, onSelectApp, onNav
         setLatestApps(appsRes.items);
         setAllRecent(allRes.items);
         setPaidForYou(paidRes.items);
-        setNews(newsData.slice(0, 3));
       } catch (err) {
         console.error('Failed to load homepage data:', err);
       } finally {
@@ -180,44 +177,6 @@ export const HomeView: React.FC<HomeViewProps> = ({ settings, onSelectApp, onNav
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             {paidForYou.map((app) => (
               <AppCard key={app.id} app={app} variant="list" onClick={() => onSelectApp(app.slug)} />
-            ))}
-          </div>
-        </section>
-      )}
-
-      {news.length > 0 && (
-        <section>
-          <div className="flex items-center justify-between mb-3 px-1">
-            <div className="flex items-center gap-2">
-              <BookOpen className="w-5 h-5 text-emerald-600" />
-              <h2 className="text-base sm:text-lg font-extrabold text-slate-800 tracking-tight">{t('latestNews')}</h2>
-            </div>
-            <button onClick={() => onNavigate('news')} className="flex items-center gap-0.5 text-xs sm:text-sm font-bold text-emerald-600 hover:underline cursor-pointer">
-              <span>{t('allNews')}</span><ChevronRight className="w-4 h-4" />
-            </button>
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4">
-            {news.map((item) => (
-              <article key={item.id} onClick={() => onNavigate('news_detail', item.slug)} className="rounded-2xl bg-white border border-slate-200/80 overflow-hidden hover:shadow-lg transition-all cursor-pointer group flex flex-col">
-                <div className="relative aspect-video w-full overflow-hidden bg-slate-100">
-                  <img src={item.image} alt={item.title} referrerPolicy="no-referrer" className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" loading="lazy" />
-                  <span className="absolute top-2.5 left-2.5 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-600 text-white">{item.category}</span>
-                </div>
-                <div className="p-4 flex-1 flex flex-col justify-between">
-                  <div>
-                    <div className="flex items-center gap-2 text-[11px] text-slate-400 mb-1">
-                      <span>{new Date(item.publishedAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}</span>
-                      <span>•</span><span>{item.readTime}</span>
-                    </div>
-                    <h3 className="font-extrabold text-sm text-slate-800 line-clamp-2 group-hover:text-emerald-600 transition-colors">{item.title}</h3>
-                    <p className="text-xs text-slate-500 mt-1.5 line-clamp-2">{item.summary}</p>
-                  </div>
-                  <div className="mt-3 pt-3 border-t border-slate-100 flex items-center justify-between text-xs font-semibold text-emerald-600">
-                    <span>{t('readArticle')}</span>
-                    <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-1 transition-transform" />
-                  </div>
-                </div>
-              </article>
             ))}
           </div>
         </section>

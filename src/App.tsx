@@ -8,7 +8,6 @@ import { Footer } from './components/Footer.js';
 import { HomeView } from './views/HomeView.js';
 import { AppDetailView } from './views/AppDetailView.js';
 import { ListingView } from './views/ListingView.js';
-import { NewsView } from './views/NewsView.js';
 import { AdminView } from './views/AdminView.js';
 import { StaticPagesView } from './views/StaticPagesView.js';
 import { MyDownloadsView } from './views/MyDownloadsView.js';
@@ -17,7 +16,7 @@ import { SiteSettings } from './types.js';
 import { fetchSettings } from './lib/api.js';
 import { updateClientSeo } from './lib/seo.js';
 
-const SECTION_ROUTES = ['admin', 'apps', 'games', 'news', 'browse', 'about', 'faq', 'dmca', 'collections', 'downloads'];
+const SECTION_ROUTES = ['admin', 'apps', 'games', 'browse', 'about', 'faq', 'dmca', 'collections', 'downloads'];
 
 function parseRouteParts(rawPath: string): { view: string; param?: string } {
   const cleaned = rawPath.replace(/^\/+|\/+$/g, '');
@@ -37,9 +36,6 @@ function parseRouteParts(rawPath: string): { view: string; param?: string } {
   if (section === 'app' && param) {
     return { view: 'app_detail', param };
   }
-  if (section === 'news_detail' && param) {
-    return { view: 'news_detail', param };
-  }
   if (SECTION_ROUTES.includes(section)) {
     return { view: section, param };
   }
@@ -49,7 +45,6 @@ function parseRouteParts(rawPath: string): { view: string; param?: string } {
 function buildPathForRoute(view: string, param?: string): string {
   if (view === 'home') return '/';
   if (view === 'app_detail' && param) return `/app/${encodeURIComponent(param)}`;
-  if (view === 'news_detail' && param) return `/news_detail/${encodeURIComponent(param)}`;
   if (param) return `/${view}/${encodeURIComponent(param)}`;
   return `/${view}`;
 }
@@ -119,7 +114,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (currentView === 'app_detail' || currentView === 'news_detail') return;
+    if (currentView === 'app_detail') return;
     const siteName = settings?.siteName || 'AshApk';
     const tagline = settings?.tagline || 'Classic & Verified Android APK Store';
     const siteDesc =
@@ -129,7 +124,6 @@ export default function App() {
     const routeLabels: Record<string, string> = {
       games: `Android Games & Mod APKs - ${siteName}`,
       apps: `Android Apps & Mod APKs - ${siteName}`,
-      news: `Android Guides & News - ${siteName}`,
       browse: `Browse All APKs & Games - ${siteName}`,
       collections: `Top APK Collections - ${siteName}`,
       about: `About ${siteName}`,
@@ -243,13 +237,6 @@ export default function App() {
         {currentView === 'downloads' && (
           <MyDownloadsView
             onSelectApp={handleSelectApp}
-            onNavigate={navigateTo}
-          />
-        )}
-
-        {(currentView === 'news' || currentView === 'news_detail') && (
-          <NewsView
-            articleSlug={currentView === 'news_detail' ? viewParam : undefined}
             onNavigate={navigateTo}
           />
         )}

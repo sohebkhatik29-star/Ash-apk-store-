@@ -291,15 +291,6 @@ app.get('/api/download/telegram/:fileId/:filename?', async (req: Request, res: R
   }
 });
 
-app.get('/api/news', (_req: Request, res: Response) => res.json(db.getData().news));
-app.get('/api/news/:slug', (req: Request, res: Response) => {
-  const article = db.getData().news.find((n: any) => n.slug === req.params.slug || n.id === req.params.slug);
-  if (!article) return res.status(404).json({ error: 'Article not found' });
-  article.views = (article.views || 0) + 1;
-  db.save();
-  res.json(article);
-});
-
 app.get('/api/comments/:appId', (req: Request, res: Response) => {
   const comments = db.getData().comments.filter((c: any) => c.appId === req.params.appId).sort((a: any, b: any) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
   res.json(comments);
@@ -329,7 +320,7 @@ app.get('/api/admin/stats', requireAdminAuth, (_req: AuthRequest, res: Response)
     totalDownloads: data.apps.reduce((s: number, a: any) => s + (a.downloads || 0), 0),
     totalViews: data.apps.reduce((s: number, a: any) => s + (a.views || 0), 0),
     totalCategories: data.categories.length,
-    totalNews: data.news.length,
+    totalNews: 0,
     totalComments: data.comments.length,
     recentUploads: data.apps.slice().sort((a: any, b: any) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()).slice(0, 6),
     recentLogs: (data.activityLogs || []).slice(0, 10),

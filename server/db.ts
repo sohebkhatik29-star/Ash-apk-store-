@@ -677,60 +677,7 @@ Infinite worlds await you! Gather wood, mine cobblestone and rare diamonds, craf
         updatedAt: '2026-08-05T09:00:00.000Z',
       },
     ],
-    news: [
-      {
-        id: 'news_1',
-        title: 'Top 5 Best Web3 Wallets in 2026',
-        slug: 'top-5-best-web3-wallets-2026',
-        category: 'News',
-        summary: 'Web3 wallets are no longer just tools for storing ETH or other cryptocurrencies. Discover multi-chain, account-abstraction enabled vaults.',
-        content: `As decentralized applications and decentralized gaming ecosystems mature in 2026, choosing the right self-custodial mobile wallet is essential for both security and speed.
-
-Here is our curated review of the top 5 mobile Web3 wallets tested on Android:
-
-1. **MetaMask Mobile (Account Abstraction Edition)**: Native session keys and gasless transaction sponsorship.
-2. **OKX Wallet**: Built-in DEX aggregator and frictionless multi-chain bridge.
-3. **Trust Wallet**: Clean user interface, NFT gallery, and hardware biometric key integration.
-4. **Phantom Multi-Chain**: Seamless support for Solana, Ethereum, and Polygon with real-time scam contract filters.
-5. **Rabby Mobile**: Pre-transaction simulation that shows you exact asset balances before signing.`,
-        image: 'https://images.unsplash.com/photo-1622979135225-d2ba269bc1df?w=800&auto=format&fit=crop&q=80',
-        author: 'LiteApk Tech Editor',
-        readTime: '5 minute read',
-        views: 1120,
-        publishedAt: '2026-08-26T14:30:00.000Z',
-      },
-      {
-        id: 'news_2',
-        title: 'How to fix Youtube ReVanced mod buffering or Play back errors',
-        slug: 'how-to-fix-youtube-revanced-buffering',
-        category: 'Tutorial',
-        summary: 'Uninstall old YouTube mods and install the new client spoof patches with GmsCore buffering fix.',
-        content: `Many users recently experienced video playback pausing at the 1:00 or 1:10 minute mark. This is caused by Google server-side player verification checks.
-
-### Simple 3-step solution:
-1. Uninstall old Vanced MicroG and install the latest **GmsCore v0.3.1+**.
-2. In ReVanced Settings, go to **Settings > ReVanced > Misc > Spoof Client** and enable "iOS" or "Android VR" client spoofing.
-3. Restart the application and enjoy seamless playback without any buffer stops!`,
-        image: 'https://images.unsplash.com/photo-1611162616305-c69b3fa7fbe0?w=800&auto=format&fit=crop&q=80',
-        author: 'LiteApk Modding Team',
-        readTime: '3 minute read',
-        views: 44900,
-        publishedAt: '2026-07-15T10:00:00.000Z',
-      },
-      {
-        id: 'news_3',
-        title: 'Age of Empires official is coming to mobile',
-        slug: 'age-of-empires-mobile-official-release',
-        category: 'News',
-        summary: 'Publisher Level Infinite and World’s Edge have announced global launch milestones for Age of Empires Mobile.',
-        content: `Age of Empires Mobile brings the iconic RTS franchise to touchscreens with large-scale medieval castle sieges, historical commanders, and deep empire management tailored for fast-paced mobile sessions.`,
-        image: 'https://images.unsplash.com/photo-1542751371-adc38448a05e?w=800&auto=format&fit=crop&q=80',
-        author: 'Gaming Wire',
-        readTime: '2 minute read',
-        views: 48100,
-        publishedAt: '2026-06-24T08:00:00.000Z',
-      },
-    ],
+    news: [],
     comments: [
       {
         id: 'comm_1',

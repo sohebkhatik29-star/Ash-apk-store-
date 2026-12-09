@@ -1,4 +1,4 @@
-import { AppItem, Category, Banner, NewsArticle, AppComment, SiteSettings, DashboardStats, AdminUser } from '../types.js';
+import { AppItem, Category, Banner, AppComment, SiteSettings, DashboardStats, AdminUser } from '../types.js';
 
 export const API_BASE = '/api';
 
@@ -75,17 +75,6 @@ export async function triggerDownload(slug: string, linkId: string): Promise<{
   return res.json();
 }
 
-export async function fetchNews(): Promise<NewsArticle[]> {
-  const res = await fetch(`${API_BASE}/news`);
-  if (!res.ok) throw new Error('Failed to load news');
-  return res.json();
-}
-
-export async function fetchNewsArticle(slug: string): Promise<NewsArticle> {
-  const res = await fetch(`${API_BASE}/news/${encodeURIComponent(slug)}`);
-  if (!res.ok) throw new Error('Failed to load article');
-  return res.json();
-}
 
 export async function fetchComments(appId: string): Promise<AppComment[]> {
   const res = await fetch(`${API_BASE}/comments/${encodeURIComponent(appId)}`);

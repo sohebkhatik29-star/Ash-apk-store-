@@ -104,14 +104,6 @@ export const Footer: React.FC<FooterProps> = ({ settings, onNavigate }) => {
               </li>
               <li>
                 <button
-                  onClick={() => onNavigate('news')}
-                  className="hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors cursor-pointer"
-                >
-                  {t('navNews')}
-                </button>
-              </li>
-              <li>
-                <button
                   onClick={() => onNavigate('browse')}
                   className="hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors cursor-pointer"
                 >

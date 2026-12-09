@@ -1,5 +1,5 @@
 import React from 'react';
-import { Home, Grid, Gamepad2, Newspaper, Compass, Download } from 'lucide-react';
+import { Home, Grid, Gamepad2, Compass, Download } from 'lucide-react';
 import { useLanguage } from '../lib/i18n.js';
 
 interface BottomNavProps {
@@ -16,7 +16,6 @@ export const BottomNav: React.FC<BottomNavProps> = ({ currentView, onNavigate })
     { id: 'home', label: t('navHome'), icon: Home },
     { id: 'apps', label: t('navApps'), icon: Grid },
     { id: 'games', label: t('navGames'), icon: Gamepad2 },
-    { id: 'news', label: t('navNews'), icon: Newspaper },
     { id: 'browse', label: t('browse'), icon: Compass },
     { id: 'downloads', label: 'Downloads', icon: Download },
   ];

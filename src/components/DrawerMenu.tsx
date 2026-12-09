@@ -1,5 +1,5 @@
 import React from 'react';
-import { X, Home, Grid, Gamepad2, Newspaper, Compass, FolderHeart, ExternalLink, HelpCircle } from 'lucide-react';
+import { X, Home, Grid, Gamepad2, Compass, FolderHeart, ExternalLink, HelpCircle } from 'lucide-react';
 import { SiteSettings } from '../types.js';
 import { useLanguage } from '../lib/i18n.js';
 import { AshApkLogo } from './AshApkLogo.js';
@@ -28,7 +28,6 @@ export const DrawerMenu: React.FC<DrawerMenuProps> = ({
     { id: 'home', label: t('navHome'), icon: Home },
     { id: 'apps', label: t('navApps'), icon: Grid },
     { id: 'games', label: t('navGames'), icon: Gamepad2 },
-    { id: 'news', label: t('navNews'), icon: Newspaper },
     { id: 'browse', label: t('navCategories'), icon: Compass },
     { id: 'collections', label: t('navCollections'), icon: FolderHeart },
   ];
