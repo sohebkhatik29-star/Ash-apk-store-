@@ -299,6 +299,7 @@ function buildDefaultSeo(pathname: string, origin: string): ResolvedSeoData {
     canonicalUrl,
     siteName,
     ogType: 'website',
+    imageUrl: `${origin}/site-icon.png`,
     robots,
     jsonLd,
     noscriptHtml,
