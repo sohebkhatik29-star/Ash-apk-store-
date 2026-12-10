@@ -7,23 +7,41 @@ import multer from 'multer';
 import { db } from './db.js';
 import { requireAdminAuth, AuthRequest, hashPassword } from './auth.js';
 import { AppItem, Category, Banner, SiteSettings } from '../src/types.js';
-import { initTelegramBot, getTelegramBotStatusInfo } from './telegramBot.js';
-import { saveFileToGridFS } from './fileStorage.js';
 import {
-  mirrorFileToTelegramChat,
-  resolveTelegramBackupChatId,
-  resolveTelegramBotToken,
-} from './telegramBackup.js';
+  initTelegramBot,
+  getTelegramBotStatusInfo,
+  mirrorUploadToTelegramCloud,
+  getCloudSyncStatus,
+} from './telegramBot.js';
+import { saveFileToGridFS } from './fileStorage.js';
 
-function mirrorUploadToTelegramBg(filePath: string, filename: string) {
-  const settings = db.getData().settings;
-  const token = resolveTelegramBotToken(settings.telegramBotToken);
-  const chatId = resolveTelegramBackupChatId(settings.telegramAdminChatId);
-  if (!token || !chatId) return;
-  void mirrorFileToTelegramChat(token, chatId, filePath, filename).then((ref) => {
-    if (ref) {
-      db.registerTelegramFile(filename, ref);
-    }
+function mirrorUploadToTelegramBg(filePath: string, filename: string, originalName?: string) {
+  const caption = originalName ? `☁️ ${originalName}` : undefined;
+  void mirrorUploadToTelegramCloud(filePath, filename, caption);
+}
+
+function enrichDownloadLinksWithTelegramMeta(rawLinks: any): any[] {
+  if (!Array.isArray(rawLinks)) return [];
+  return rawLinks.map((link: any) => {
+    if (!link || typeof link !== 'object') return link;
+    const rawUrl = String(link.url || '').trim();
+    const cleanedUrl = rawUrl.split('?')[0];
+    const isLocalUpload = cleanedUrl.startsWith('/uploads/') || cleanedUrl.startsWith('uploads/');
+    const storedFilename = link.storedFilename || (isLocalUpload ? path.basename(cleanedUrl) : '');
+    if (!storedFilename) return link;
+
+    const tgMeta = db.getTelegramFile(storedFilename);
+    return {
+      ...link,
+      storedFilename,
+      ...(tgMeta?.fileId && !link.telegramFileId ? { telegramFileId: tgMeta.fileId } : {}),
+      ...(tgMeta?.chatId !== undefined && link.telegramChatId === undefined
+        ? { telegramChatId: tgMeta.chatId }
+        : {}),
+      ...(tgMeta?.messageId !== undefined && link.telegramMessageId === undefined
+        ? { telegramMessageId: tgMeta.messageId }
+        : {}),
+    };
   });
 }
 
@@ -154,7 +172,7 @@ export function setupAdminRoutes(app: Express, uploadsDir: string) {
       shortDescription: raw.shortDescription || raw.title,
       description: raw.description || raw.shortDescription || raw.title,
       changelog: Array.isArray(raw.changelog) ? raw.changelog : ['Initial release'],
-      downloadLinks: Array.isArray(raw.downloadLinks) ? raw.downloadLinks : [],
+      downloadLinks: enrichDownloadLinksWithTelegramMeta(raw.downloadLinks),
       status: raw.status === 'draft' ? 'draft' : 'published',
       featured: Boolean(raw.featured),
       createdAt: new Date().toISOString(),
@@ -186,7 +204,9 @@ export function setupAdminRoutes(app: Express, uploadsDir: string) {
       rating: raw.rating !== undefined ? Number(raw.rating) : existing.rating,
       totalRatings: raw.totalRatings !== undefined ? Number(raw.totalRatings) : existing.totalRatings,
       screenshots,
-      downloadLinks: Array.isArray(raw.downloadLinks) ? raw.downloadLinks : existing.downloadLinks,
+      downloadLinks: enrichDownloadLinksWithTelegramMeta(
+        Array.isArray(raw.downloadLinks) ? raw.downloadLinks : existing.downloadLinks
+      ),
     };
     data.apps[index] = updated;
     db.save();
@@ -460,7 +480,7 @@ export function setupAdminRoutes(app: Express, uploadsDir: string) {
       moveFileSafe(session.tmpPath, finalPath);
       uploadSessions.delete(uploadId);
       void saveFileToGridFS(finalPath, session.safeFilename);
-      mirrorUploadToTelegramBg(finalPath, session.safeFilename);
+      mirrorUploadToTelegramBg(finalPath, session.safeFilename, session.originalName);
 
       const sizeFormatted = formatBytes(stat.size);
       db.logActivity('UPLOAD_FILE', `Uploaded: ${session.originalName} (${sizeFormatted})`, req.user?.username || 'admin');
@@ -479,11 +499,19 @@ export function setupAdminRoutes(app: Express, uploadsDir: string) {
     }
   });
 
+  app.get('/api/admin/upload/cloud-status', requireAdminAuth, (req: AuthRequest, res: Response) => {
+    const filename = String(req.query.filename || '').trim();
+    if (!filename) {
+      return res.status(400).json({ error: 'filename is required' });
+    }
+    res.json(getCloudSyncStatus(filename));
+  });
+
   app.post('/api/admin/upload', requireAdminAuth, upload.single('file') as any, (req: AuthRequest, res: Response) => {
     if (!req.file) return res.status(400).json({ error: 'No file was selected for upload.' });
     const filePath = path.join(uploadsDir, req.file.filename);
     void saveFileToGridFS(filePath, req.file.filename, req.file.mimetype);
-    mirrorUploadToTelegramBg(filePath, req.file.filename);
+    mirrorUploadToTelegramBg(filePath, req.file.filename, req.file.originalname);
     const fileUrl = `/uploads/${req.file.filename}`;
     const sizeFormatted = formatBytes(req.file.size);
     db.logActivity('UPLOAD_FILE', `Uploaded: ${req.file.originalname} (${sizeFormatted})`, req.user?.username || 'admin');

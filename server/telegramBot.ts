@@ -9,6 +9,8 @@ import crypto from 'crypto';
 import { db } from './db.js';
 import { saveFileToGridFS, restoreFileFromGridFS } from './fileStorage.js';
 import {
+  TelegramFilePart,
+  TelegramFileRef,
   getTelegramDirectFileUrl,
   mirrorFileToTelegramChat,
   resolveTelegramBackupChatId,
@@ -313,8 +315,254 @@ async function downloadImageFromTelegram(
   }
 }
 
+const MAX_TG_MTPROTO_SINGLE_BYTES = 1850 * 1024 * 1024; // 1.85 GB safe cap under Telegram 2000 MB bot limit
+
+export interface CloudSyncState {
+  status: 'idle' | 'syncing' | 'synced' | 'error';
+  percent: number;
+  message: string;
+  updatedAt: number;
+}
+
+const cloudSyncStates = new Map<string, CloudSyncState>();
+
+export function getCloudSyncStatus(rawFilename: string): CloudSyncState {
+  const filename = path.basename(String(rawFilename || '').split('?')[0]);
+  if (!filename) {
+    return { status: 'idle', percent: 0, message: '', updatedAt: Date.now() };
+  }
+  const existing = cloudSyncStates.get(filename);
+  if (existing) return existing;
+  if (db.getTelegramFile(filename)) {
+    return { status: 'synced', percent: 100, message: 'Saved to Telegram Cloud', updatedAt: Date.now() };
+  }
+  return { status: 'idle', percent: 0, message: '', updatedAt: Date.now() };
+}
+
+function setCloudSyncState(filename: string, status: CloudSyncState['status'], percent: number, message: string) {
+  cloudSyncStates.set(filename, { status, percent, message, updatedAt: Date.now() });
+}
+
+function toMtprotoPeer(chatId?: number | string): any {
+  if (chatId === undefined || chatId === null) return undefined;
+  const s = String(chatId).trim();
+  if (!s) return undefined;
+  if (/^-?\d+$/.test(s)) {
+    const n = Number(s);
+    if (Number.isSafeInteger(n)) return n;
+  }
+  return s;
+}
+
+async function copyFileSlice(srcPath: string, start: number, endExclusive: number, destPath: string): Promise<void> {
+  await new Promise<void>((resolve, reject) => {
+    const readStream = fs.createReadStream(srcPath, {
+      start,
+      end: Math.max(start, endExclusive - 1),
+      highWaterMark: 1024 * 1024,
+    });
+    const writeStream = fs.createWriteStream(destPath, { highWaterMark: 1024 * 1024 });
+    readStream.on('error', reject);
+    writeStream.on('error', reject);
+    writeStream.on('finish', () => resolve());
+    readStream.pipe(writeStream);
+  });
+}
+
+async function appendFileToTarget(partPath: string, targetPath: string): Promise<void> {
+  await new Promise<void>((resolve, reject) => {
+    const readStream = fs.createReadStream(partPath, { highWaterMark: 1024 * 1024 });
+    const writeStream = fs.createWriteStream(targetPath, { flags: 'a', highWaterMark: 1024 * 1024 });
+    readStream.on('error', reject);
+    writeStream.on('error', reject);
+    writeStream.on('finish', () => resolve());
+    readStream.pipe(writeStream);
+  });
+}
+
+async function downloadMtprotoMessageToFile(
+  client: TelegramClient,
+  chatId: number | string | undefined,
+  messageId: number,
+  outputPath: string
+): Promise<boolean> {
+  const peer = toMtprotoPeer(chatId);
+  let messages = await client
+    .getMessages(peer !== undefined ? peer : undefined, { ids: [messageId] })
+    .catch(() => [] as any[]);
+  if (!messages?.[0]?.media && peer !== undefined) {
+    messages = await client.getMessages(undefined as any, { ids: [messageId] }).catch(() => [] as any[]);
+  }
+  const tgMsg = messages?.[0];
+  if (!tgMsg?.media) return false;
+  await client.downloadMedia(tgMsg, { outputFile: outputPath });
+  return fs.existsSync(outputPath) && fs.statSync(outputPath).size > 0;
+}
+
+function attachTelegramMetaToExistingApps(filename: string, ref: TelegramFileRef) {
+  const data = db.getData();
+  let modified = false;
+  for (const appItem of data.apps || []) {
+    for (const link of appItem.downloadLinks || []) {
+      const linkBase = link.url ? path.basename(String(link.url).split('?')[0]) : '';
+      if (link.storedFilename === filename || linkBase === filename) {
+        link.storedFilename = filename;
+        link.telegramFileId = ref.fileId;
+        link.telegramChatId = ref.chatId;
+        link.telegramMessageId = ref.messageId;
+        modified = true;
+      }
+    }
+  }
+  if (modified) {
+    db.save({ skipRemoteBackup: true });
+  }
+}
+
+export async function mirrorUploadToTelegramCloud(
+  filePath: string,
+  rawFilename: string,
+  caption?: string
+): Promise<TelegramFileRef | null> {
+  const filename = path.basename(String(rawFilename || '').split('?')[0]);
+  if (!filename) return null;
+
+  const settings = db.getData().settings;
+  const token = resolveTelegramBotToken(settings.telegramBotToken);
+  const chatId = resolveTelegramBackupChatId(settings.telegramAdminChatId);
+  if (!token || !chatId) {
+    setCloudSyncState(filename, 'error', 0, 'Telegram Bot token/admin ID missing');
+    return null;
+  }
+
+  const stat = await fs.promises.stat(filePath).catch(() => null);
+  if (!stat || !stat.isFile() || stat.size <= 0) {
+    setCloudSyncState(filename, 'error', 0, 'Uploaded file not found on disk');
+    return null;
+  }
+
+  setCloudSyncState(filename, 'syncing', 1, `Syncing ${formatBytes(stat.size)} to Telegram Cloud...`);
+
+  try {
+    let ref: TelegramFileRef | null = null;
+
+    // 1. Files <= 48 MB use fast HTTP Bot API upload
+    if (stat.size <= 48 * 1024 * 1024) {
+      ref = await mirrorFileToTelegramChat(token, chatId, filePath, filename, caption);
+    }
+
+    // 2. Large files > 48 MB (or if Bot API failed) use GramJS MTProto streaming (up to 3 GB)
+    if (!ref) {
+      const client = await ensureMtprotoClient(token);
+      if (!client) {
+        setCloudSyncState(
+          filename,
+          'error',
+          0,
+          'Add TELEGRAM_API_ID & TELEGRAM_API_HASH for >48MB cloud backup'
+        );
+        return null;
+      }
+
+      const peer = toMtprotoPeer(chatId);
+      if (stat.size <= MAX_TG_MTPROTO_SINGLE_BYTES) {
+        let lastPct = -1;
+        const sent: any = await client.sendFile(peer, {
+          file: filePath,
+          forceDocument: true,
+          silent: true,
+          workers: 4,
+          caption: caption || `☁️ ${filename} (${formatBytes(stat.size)})`,
+          progressCallback: (progress: number) => {
+            const pct = Math.min(99, Math.max(1, Math.round(Number(progress || 0) * 100)));
+            if (pct !== lastPct) {
+              lastPct = pct;
+              setCloudSyncState(
+                filename,
+                'syncing',
+                pct,
+                `Saving to Telegram Cloud (${pct}%)...`
+              );
+            }
+          },
+        });
+        const msgId = Number(sent?.id || 0);
+        if (msgId > 0) {
+          ref = {
+            fileId: 'mtproto',
+            chatId,
+            messageId: msgId,
+          };
+        }
+      } else {
+        // Auto-split 1.85 GB - 3 GB files into <= 1.85 GB Telegram MTProto parts
+        const partCount = Math.ceil(stat.size / MAX_TG_MTPROTO_SINGLE_BYTES);
+        const parts: TelegramFilePart[] = [];
+        for (let p = 0; p < partCount; p++) {
+          const start = p * MAX_TG_MTPROTO_SINGLE_BYTES;
+          const end = Math.min(stat.size, start + MAX_TG_MTPROTO_SINGLE_BYTES);
+          const partSize = end - start;
+          const partPath = `${filePath}.tgpart${p}`;
+          try {
+            await copyFileSlice(filePath, start, end, partPath);
+            const sent: any = await client.sendFile(peer, {
+              file: partPath,
+              forceDocument: true,
+              silent: true,
+              workers: 4,
+              caption: `☁️ ${filename} [Part ${p + 1}/${partCount} • ${formatBytes(partSize)}]`,
+              progressCallback: (progress: number) => {
+                const overall = Math.min(
+                  99,
+                  Math.max(1, Math.round(((p + Number(progress || 0)) / partCount) * 100))
+                );
+                setCloudSyncState(
+                  filename,
+                  'syncing',
+                  overall,
+                  `Saving Part ${p + 1}/${partCount} to Telegram Cloud (${overall}%)...`
+                );
+              },
+            });
+            const msgId = Number(sent?.id || 0);
+            if (msgId <= 0) {
+              throw new Error(`Telegram upload failed on part ${p + 1}`);
+            }
+            parts.push({ chatId, messageId: msgId, size: partSize });
+          } finally {
+            await fs.promises.rm(partPath, { force: true }).catch(() => {});
+          }
+        }
+        if (parts.length === partCount) {
+          ref = {
+            fileId: 'mtproto-multipart',
+            chatId,
+            messageId: parts[0].messageId,
+            parts,
+          };
+        }
+      }
+    }
+
+    if (!ref) {
+      setCloudSyncState(filename, 'error', 0, 'Telegram Cloud upload failed');
+      return null;
+    }
+
+    db.registerTelegramFile(filename, ref);
+    attachTelegramMetaToExistingApps(filename, ref);
+    await db.forceTelegramBackup();
+    setCloudSyncState(filename, 'synced', 100, 'Saved permanently to Telegram Cloud');
+    return ref;
+  } catch (err: any) {
+    console.error('[TelegramBot] Large cloud mirror error:', err?.message || err);
+    setCloudSyncState(filename, 'error', 0, err?.message || 'Cloud sync failed');
+    return null;
+  }
+}
+
 export async function recoverTelegramFileToDisk(
-  meta: { fileId?: string; chatId?: number | string; messageId?: number },
+  meta: TelegramFileRef | { fileId?: string; chatId?: number | string; messageId?: number; parts?: TelegramFilePart[] },
   destPath: string
 ): Promise<boolean> {
   const filename = path.basename(destPath);
@@ -335,7 +583,45 @@ export async function recoverTelegramFileToDisk(
       const token = currentBotToken || (process.env.TELEGRAM_BOT_TOKEN || db.getData().settings.telegramBotToken || '').trim();
 
       let recovered = false;
-      if (meta.fileId) {
+
+      // Multi-part recovery (> 1.85 GB up to 3 GB files)
+      if (meta.parts && meta.parts.length > 0 && token) {
+        const client = await ensureMtprotoClient(token);
+        if (client) {
+          try {
+            await fs.promises.rm(tmpPath, { force: true }).catch(() => {});
+            let allOk = true;
+            for (let i = 0; i < meta.parts.length; i++) {
+              const part = meta.parts[i];
+              const partTmp = `${tmpPath}.dl${i}`;
+              try {
+                const ok = await downloadMtprotoMessageToFile(
+                  client,
+                  part.chatId ?? meta.chatId,
+                  part.messageId,
+                  partTmp
+                );
+                if (!ok) {
+                  allOk = false;
+                  break;
+                }
+                await appendFileToTarget(partTmp, tmpPath);
+              } finally {
+                await fs.promises.rm(partTmp, { force: true }).catch(() => {});
+              }
+            }
+            recovered = allOk && fs.existsSync(tmpPath) && fs.statSync(tmpPath).size > 0;
+          } catch (err: any) {
+            console.error('[TelegramBot] Multi-part recovery error:', err?.message || err);
+            recovered = false;
+          }
+        }
+      }
+
+      // Standard Bot API file download (files <= 20 MB)
+      const isMtprotoPlaceholder =
+        meta.fileId === 'mtproto' || meta.fileId === 'mtproto-multipart';
+      if (!recovered && meta.fileId && !isMtprotoPlaceholder) {
         if (bot) {
           try {
             const fileLink: string = await bot.getFileLink(meta.fileId);
@@ -352,21 +638,12 @@ export async function recoverTelegramFileToDisk(
         }
       }
 
+      // Single-part MTProto download (20 MB .. 1.85 GB files)
       if (!recovered && token && meta.messageId) {
         const client = await ensureMtprotoClient(token);
         if (client) {
           try {
-            let messages = await client
-              .getMessages(meta.chatId !== undefined ? (meta.chatId as any) : undefined, { ids: [meta.messageId] })
-              .catch(() => [] as any[]);
-            if (!messages?.[0]?.media && meta.chatId !== undefined) {
-              messages = await client.getMessages(undefined as any, { ids: [meta.messageId] }).catch(() => [] as any[]);
-            }
-            const tgMsg = messages?.[0];
-            if (tgMsg?.media) {
-              await client.downloadMedia(tgMsg, { outputFile: tmpPath });
-              recovered = fs.existsSync(tmpPath) && fs.statSync(tmpPath).size > 0;
-            }
+            recovered = await downloadMtprotoMessageToFile(client, meta.chatId, meta.messageId, tmpPath);
           } catch (err: any) {
             console.error('[TelegramBot] Recovery MTProto error:', err?.message || err);
             recovered = false;

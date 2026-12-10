@@ -1,10 +1,17 @@
 import fs from 'fs';
 import path from 'path';
 
+export interface TelegramFilePart {
+  chatId?: number | string;
+  messageId: number;
+  size: number;
+}
+
 export interface TelegramFileRef {
   fileId: string;
   chatId?: number | string;
   messageId?: number;
+  parts?: TelegramFilePart[];
 }
 
 export interface TelegramBackupMeta {

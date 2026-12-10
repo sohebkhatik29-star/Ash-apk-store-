@@ -70,7 +70,7 @@ function findTelegramRecoveryMeta(filename: string) {
   if (!cleanName) return null;
 
   const indexed = db.getTelegramFile(cleanName);
-  if (indexed && (indexed.fileId || indexed.messageId)) {
+  if (indexed && (indexed.fileId || indexed.messageId || (indexed.parts && indexed.parts.length > 0))) {
     return indexed;
   }
 
@@ -258,7 +258,11 @@ app.get('/api/download/app/:slug/:linkId', async (req: Request, res: Response) =
     if (filePath) {
       return sendUploadedPackageFile(req, res, filePath, safeFilename);
     }
-    if (link.telegramFileId) {
+    if (
+      link.telegramFileId &&
+      link.telegramFileId !== 'mtproto' &&
+      link.telegramFileId !== 'mtproto-multipart'
+    ) {
       return res.redirect(`/api/download/telegram/${encodeURIComponent(link.telegramFileId)}/${encodeURIComponent(safeFilename)}`);
     }
     return res.status(404).send(`Uploaded APK file for "${appItem.title}" was not found on server storage. Please re-upload it in Admin or use a persistent external link.`);

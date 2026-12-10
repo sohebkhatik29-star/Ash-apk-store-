@@ -7,7 +7,8 @@ import { AdminUser, DashboardStats, AppItem, Category, SiteSettings, DownloadLin
 import {
   adminLogin, adminGetMe, adminGetStats, adminGetApps, adminCreateApp, adminUpdateApp,
   adminDeleteApp, fetchCategories, fetchSettings, adminUpdateSettings,
-  adminUploadFile, formatBytesDisplay, adminGetTelegramBotStatus, adminRestartTelegramBot, TelegramBotStatus,
+  adminUploadFile, adminGetUploadCloudStatus, CloudSyncStatus,
+  formatBytesDisplay, adminGetTelegramBotStatus, adminRestartTelegramBot, TelegramBotStatus,
 } from '../lib/api.js';
 
 interface AdminViewProps {
@@ -35,6 +36,7 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigateHome, onSelectAp
   const [uploadingApkIndex, setUploadingApkIndex] = useState<number | null>(null);
   const [apkUploadProgress, setApkUploadProgress] = useState<number>(0);
   const [apkUploadStatus, setApkUploadStatus] = useState('');
+  const [cloudSyncInfo, setCloudSyncInfo] = useState<(CloudSyncStatus & { filename: string; linkIndex: number }) | null>(null);
   const [uploadingIcon, setUploadingIcon] = useState(false);
   const [uploadingBanner, setUploadingBanner] = useState(false);
   const [uploadingScreenshot, setUploadingScreenshot] = useState(false);
@@ -69,6 +71,32 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigateHome, onSelectAp
     }
     checkAuth();
   }, []);
+
+  useEffect(() => {
+    if (!cloudSyncInfo?.filename) return;
+    if (cloudSyncInfo.status === 'synced' || cloudSyncInfo.status === 'error') return;
+
+    let cancelled = false;
+    const filename = cloudSyncInfo.filename;
+    const linkIndex = cloudSyncInfo.linkIndex;
+
+    const poll = async () => {
+      try {
+        const st = await adminGetUploadCloudStatus(filename);
+        if (cancelled) return;
+        setCloudSyncInfo({ ...st, filename, linkIndex });
+      } catch {
+        // ignore transient poll errors
+      }
+    };
+
+    void poll();
+    const timer = setInterval(poll, 1500);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [cloudSyncInfo?.filename, cloudSyncInfo?.status, cloudSyncInfo?.linkIndex]);
 
   const loadAdminData = async () => {
     setLoading(true);
@@ -114,6 +142,7 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigateHome, onSelectAp
 
   const handleOpenCreateApp = () => {
     setApkUploadStatus('');
+    setCloudSyncInfo(null);
     setIsCreatingApp(true);
     setEditingApp({
       title: '', developer: '', category: categoriesList[0]?.name || 'Arcade',
@@ -150,6 +179,7 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigateHome, onSelectAp
       }
       setEditingApp(null);
       setIsCreatingApp(false);
+      setCloudSyncInfo(null);
       loadAdminData();
     } catch (err: any) {
       showToast(err.message || 'Failed to save', 'error');
@@ -163,6 +193,7 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigateHome, onSelectAp
     if (!file || !editingApp) return;
     setUploadingApkIndex(linkIndex);
     setApkUploadProgress(0);
+    setCloudSyncInfo(null);
     setApkUploadStatus(`Uploading ${file.name} (0% • 0 B / ${formatBytesDisplay(file.size)})...`);
     try {
       const res = await adminUploadFile(file, (percent, loaded, total, speedBps) => {
@@ -180,11 +211,20 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigateHome, onSelectAp
       }
       setEditingApp({ ...editingApp, size: res.size, downloadLinks: currentLinks });
       setApkUploadStatus(`Uploaded: ${res.originalName} (${res.size})`);
+      setCloudSyncInfo({
+        filename: res.filename,
+        linkIndex,
+        status: 'syncing',
+        percent: 1,
+        message: 'Saving to Telegram Cloud...',
+        updatedAt: Date.now(),
+      });
       showToast(`Uploaded ${res.originalName} (${res.size})`);
     } catch (err: any) {
       showToast('Upload failed: ' + (err.message || ''), 'error');
       setApkUploadStatus('');
       setApkUploadProgress(0);
+      setCloudSyncInfo(null);
     } finally {
       setUploadingApkIndex(null);
       e.target.value = '';
@@ -373,7 +413,7 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigateHome, onSelectAp
                       </div>
                     </div>
                     <div className="flex gap-1 shrink-0">
-                      <button onClick={() => { setIsCreatingApp(false); setEditingApp({ ...app }); }} className="p-2.5 text-slate-600 hover:bg-slate-100 rounded-xl cursor-pointer"><Edit2 className="w-4 h-4" /></button>
+                      <button onClick={() => { setIsCreatingApp(false); setApkUploadStatus(''); setCloudSyncInfo(null); setEditingApp({ ...app }); }} className="p-2.5 text-slate-600 hover:bg-slate-100 rounded-xl cursor-pointer"><Edit2 className="w-4 h-4" /></button>
                       <button onClick={() => setDeleteTarget({ type: 'app', id: app.id, title: app.title })} className="p-2.5 text-rose-600 hover:bg-rose-50 rounded-xl cursor-pointer"><Trash2 className="w-4 h-4" /></button>
                     </div>
                   </div>
@@ -517,7 +557,7 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigateHome, onSelectAp
           <form onSubmit={handleSaveApp} className="w-full max-w-2xl bg-white rounded-t-3xl sm:rounded-3xl p-5 sm:p-6 my-0 sm:my-8 space-y-4 shadow-2xl max-h-[92vh] overflow-y-auto">
             <div className="flex justify-between items-center sticky top-0 bg-white pb-2 z-10">
               <h3 className="text-lg font-black text-slate-900">{isCreatingApp ? 'Add New App' : 'Edit App'}</h3>
-              <button type="button" onClick={() => { setEditingApp(null); setIsCreatingApp(false); }} className="p-2 text-slate-400 hover:bg-slate-100 rounded-xl cursor-pointer text-xl leading-none">✕</button>
+              <button type="button" onClick={() => { setEditingApp(null); setIsCreatingApp(false); setCloudSyncInfo(null); }} className="p-2 text-slate-400 hover:bg-slate-100 rounded-xl cursor-pointer text-xl leading-none">✕</button>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -656,6 +696,23 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigateHome, onSelectAp
                   )}
                   {apkUploadStatus && (uploadingApkIndex === idx || uploadingApkIndex === null) && (
                     <p className="text-xs text-slate-600 font-medium">{apkUploadStatus}</p>
+                  )}
+                  {cloudSyncInfo && cloudSyncInfo.linkIndex === idx && cloudSyncInfo.status !== 'idle' && (
+                    <div
+                      className={`text-xs font-bold px-2.5 py-1.5 rounded-lg ${
+                        cloudSyncInfo.status === 'synced'
+                          ? 'bg-emerald-50 text-emerald-700'
+                          : cloudSyncInfo.status === 'error'
+                            ? 'bg-amber-50 text-amber-800'
+                            : 'bg-sky-50 text-sky-700'
+                      }`}
+                    >
+                      {cloudSyncInfo.status === 'synced'
+                        ? `✅ ${cloudSyncInfo.message || 'Saved permanently to Telegram Cloud'}`
+                        : cloudSyncInfo.status === 'error'
+                          ? `⚠️ ${cloudSyncInfo.message || 'Telegram Cloud sync skipped'}`
+                          : `☁️ ${cloudSyncInfo.message || `Saving to Telegram Cloud (${cloudSyncInfo.percent}%)...`}`}
+                    </div>
                   )}
                   <button type="button" onClick={() => {
                     const links = (editingApp.downloadLinks || []).filter((_, j) => j !== idx);

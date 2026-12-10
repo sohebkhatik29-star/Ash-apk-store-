@@ -497,6 +497,21 @@ export async function adminGetTelegramBotStatus(): Promise<TelegramBotStatus> {
   return res.json();
 }
 
+export interface CloudSyncStatus {
+  status: 'idle' | 'syncing' | 'synced' | 'error';
+  percent: number;
+  message: string;
+  updatedAt: number;
+}
+
+export async function adminGetUploadCloudStatus(filename: string): Promise<CloudSyncStatus> {
+  const res = await fetch(`${API_BASE}/admin/upload/cloud-status?filename=${encodeURIComponent(filename)}`, {
+    headers: getAdminAuthHeader(),
+  });
+  if (!res.ok) throw new Error('Failed to fetch cloud sync status');
+  return res.json();
+}
+
 export async function adminRestartTelegramBot(): Promise<TelegramBotStatus & { success: boolean }> {
   const res = await fetch(`${API_BASE}/admin/telegram-bot/restart`, {
     method: 'POST',
