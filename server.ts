@@ -400,6 +400,12 @@ app.get('/robots.txt', (req: Request, res: Response) => {
   res.send(buildRobotsTxt(origin));
 });
 
+app.get('/ads.txt', (_req: Request, res: Response) => {
+  res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-cache, max-age=0, must-revalidate');
+  res.send('google.com, pub-1827204979975619, DIRECT, f08c47fec0942fa0\n');
+});
+
 app.get('/sitemap.xml', (req: Request, res: Response) => {
   const origin = resolveRequestOrigin(req);
   res.setHeader('Content-Type', 'application/xml; charset=utf-8');
@@ -418,6 +424,7 @@ function isHtmlPageRequest(req: Request): boolean {
     reqPath.startsWith('/@') ||
     reqPath.startsWith('/node_modules/') ||
     reqPath === '/robots.txt' ||
+    reqPath === '/ads.txt' ||
     reqPath === '/sitemap.xml' ||
     reqPath === '/favicon.ico'
   ) {
