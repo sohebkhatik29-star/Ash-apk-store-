@@ -35,8 +35,9 @@ interface UploadSession {
   originalName: string;
   safeFilename: string;
   expectedSize: number;
+  chunkSize: number;
   totalChunks: number;
-  receivedChunks: number;
+  receivedIndices: Set<number>;
   receivedBytes: number;
   tmpPath: string;
   createdAt: number;
@@ -330,79 +331,111 @@ export function setupAdminRoutes(app: Express, uploadsDir: string) {
     res.json({ ...status, success: result.success, message: result.message });
   });
 
-  // Chunked upload initialization (supports up to 3 GB files through reverse proxies)
-  app.post('/api/admin/upload/init', requireAdminAuth, express.json(), (req: AuthRequest, res: Response) => {
+  // Chunked upload initialization (supports parallel chunks up to 3 GB)
+  app.post('/api/admin/upload/init', requireAdminAuth, express.json(), async (req: AuthRequest, res: Response) => {
     const fileName = String(req.body?.fileName || '').trim();
     const fileSize = Number(req.body?.fileSize || 0);
     const totalChunks = Number(req.body?.totalChunks || 0);
+    const requestedChunkSize = Number(req.body?.chunkSize || 4 * 1024 * 1024);
+    const chunkSize =
+      Number.isInteger(requestedChunkSize) && requestedChunkSize >= 1024 && requestedChunkSize <= MAX_CHUNK_BYTES
+        ? requestedChunkSize
+        : 4 * 1024 * 1024;
 
     if (!fileName || fileSize <= 0 || fileSize > MAX_UPLOAD_BYTES) {
       return res.status(400).json({ error: 'File size must be between 1 byte and 3 GB.' });
     }
-    if (!Number.isInteger(totalChunks) || totalChunks < 1 || totalChunks > 1000) {
+    if (!Number.isInteger(totalChunks) || totalChunks < 1 || totalChunks > 4000) {
       return res.status(400).json({ error: 'Invalid chunk count for file upload.' });
     }
 
     const uploadId = crypto.randomUUID();
     const safeFilename = buildSafeFilename(fileName);
     const tmpPath = path.join(uploadsTmpDir, `${uploadId}.part`);
-    fs.writeFileSync(tmpPath, Buffer.alloc(0));
+    await fs.promises.writeFile(tmpPath, Buffer.alloc(0));
 
     uploadSessions.set(uploadId, {
       uploadId,
       originalName: fileName,
       safeFilename,
       expectedSize: fileSize,
+      chunkSize,
       totalChunks,
-      receivedChunks: 0,
+      receivedIndices: new Set<number>(),
       receivedBytes: 0,
       tmpPath,
       createdAt: Date.now(),
     });
 
-    res.json({ uploadId });
+    res.json({ uploadId, chunkSize });
   });
 
-  // Append individual <= 8 MB chunk to disk temp file
-  app.post('/api/admin/upload/chunk', requireAdminAuth, chunkUpload.single('chunk') as any, (req: AuthRequest, res: Response) => {
-    const uploadId = String(req.headers['x-upload-id'] || '').trim();
-    const chunkIndex = Number(req.headers['x-chunk-index']);
-    const file = req.file;
+  // High-speed parallel chunk upload (accepts zero-overhead raw binary OR multipart FormData)
+  const rawChunkParser = express.raw({ type: 'application/octet-stream', limit: '10mb' });
+  app.post(
+    '/api/admin/upload/chunk',
+    requireAdminAuth,
+    (req: Request, res: Response, next: NextFunction) => {
+      const ct = String(req.headers['content-type'] || '').toLowerCase();
+      if (ct.includes('application/octet-stream')) {
+        return rawChunkParser(req, res, next);
+      }
+      return (chunkUpload.single('chunk') as any)(req, res, next);
+    },
+    async (req: AuthRequest, res: Response) => {
+      const uploadId = String(req.headers['x-upload-id'] || '').trim();
+      const chunkIndex = Number(req.headers['x-chunk-index']);
+      const buffer: Buffer | undefined = Buffer.isBuffer(req.body) ? req.body : req.file?.buffer;
 
-    if (!uploadId || !file || !Number.isInteger(chunkIndex)) {
-      return res.status(400).json({ error: 'Missing upload chunk metadata or payload.' });
+      if (!uploadId || !buffer || !Number.isInteger(chunkIndex)) {
+        return res.status(400).json({ error: 'Missing upload chunk metadata or payload.' });
+      }
+
+      const session = uploadSessions.get(uploadId);
+      if (!session) {
+        return res.status(404).json({ error: 'Upload session not found or expired.' });
+      }
+
+      if (chunkIndex < 0 || chunkIndex >= session.totalChunks) {
+        return res.status(400).json({
+          error: `Invalid chunk index ${chunkIndex} (total chunks: ${session.totalChunks}).`,
+        });
+      }
+
+      const offset = chunkIndex * session.chunkSize;
+      const expectedLen = Math.min(session.chunkSize, session.expectedSize - offset);
+      if (offset < 0 || offset >= session.expectedSize || buffer.length !== expectedLen) {
+        return res.status(400).json({
+          error: `Chunk ${chunkIndex} size mismatch (expected ${expectedLen}, got ${buffer.length}).`,
+        });
+      }
+
+      try {
+        const fh = await fs.promises.open(session.tmpPath, 'r+');
+        try {
+          await fh.write(buffer, 0, buffer.length, offset);
+        } finally {
+          await fh.close();
+        }
+
+        if (!session.receivedIndices.has(chunkIndex)) {
+          session.receivedIndices.add(chunkIndex);
+          session.receivedBytes += buffer.length;
+        }
+
+        res.json({
+          receivedChunks: session.receivedIndices.size,
+          totalChunks: session.totalChunks,
+          receivedBytes: session.receivedBytes,
+        });
+      } catch (err: any) {
+        res.status(500).json({ error: err?.message || 'Failed to write upload chunk.' });
+      }
     }
-
-    const session = uploadSessions.get(uploadId);
-    if (!session) {
-      return res.status(404).json({ error: 'Upload session not found or expired.' });
-    }
-
-    if (chunkIndex !== session.receivedChunks) {
-      return res.status(400).json({
-        error: `Unexpected chunk order (expected ${session.receivedChunks}, got ${chunkIndex}).`,
-      });
-    }
-
-    if (session.receivedBytes + file.size > MAX_UPLOAD_BYTES) {
-      fs.rmSync(session.tmpPath, { force: true });
-      uploadSessions.delete(uploadId);
-      return res.status(400).json({ error: 'Uploaded file exceeds the 3 GB limit.' });
-    }
-
-    fs.appendFileSync(session.tmpPath, file.buffer);
-    session.receivedChunks += 1;
-    session.receivedBytes += file.size;
-
-    res.json({
-      receivedChunks: session.receivedChunks,
-      totalChunks: session.totalChunks,
-      receivedBytes: session.receivedBytes,
-    });
-  });
+  );
 
   // Finalize chunked upload into public/uploads
-  app.post('/api/admin/upload/complete', requireAdminAuth, express.json(), (req: AuthRequest, res: Response) => {
+  app.post('/api/admin/upload/complete', requireAdminAuth, express.json(), async (req: AuthRequest, res: Response) => {
     const uploadId = String(req.body?.uploadId || '').trim();
     const session = uploadSessions.get(uploadId);
     if (!session) {
@@ -410,14 +443,20 @@ export function setupAdminRoutes(app: Express, uploadsDir: string) {
     }
 
     try {
-      if (session.receivedChunks !== session.totalChunks) {
-        fs.rmSync(session.tmpPath, { force: true });
+      if (session.receivedIndices.size !== session.totalChunks) {
+        await fs.promises.rm(session.tmpPath, { force: true }).catch(() => {});
         uploadSessions.delete(uploadId);
         return res.status(400).json({ error: 'Upload incomplete: missing file chunks.' });
       }
 
       const finalPath = path.join(uploadsDir, session.safeFilename);
-      const stat = fs.statSync(session.tmpPath);
+      const stat = await fs.promises.stat(session.tmpPath);
+      if (stat.size !== session.expectedSize) {
+        await fs.promises.rm(session.tmpPath, { force: true }).catch(() => {});
+        uploadSessions.delete(uploadId);
+        return res.status(400).json({ error: 'Uploaded file size mismatch.' });
+      }
+
       moveFileSafe(session.tmpPath, finalPath);
       uploadSessions.delete(uploadId);
       void saveFileToGridFS(finalPath, session.safeFilename);
@@ -434,7 +473,7 @@ export function setupAdminRoutes(app: Express, uploadsDir: string) {
         sizeBytes: stat.size,
       });
     } catch (err: any) {
-      fs.rmSync(session.tmpPath, { force: true });
+      await fs.promises.rm(session.tmpPath, { force: true }).catch(() => {});
       uploadSessions.delete(uploadId);
       res.status(500).json({ error: err?.message || 'Failed to finalize uploaded file.' });
     }

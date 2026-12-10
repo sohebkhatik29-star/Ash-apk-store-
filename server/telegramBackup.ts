@@ -236,15 +236,15 @@ export async function mirrorFileToTelegramChat(
   filename: string,
   caption?: string
 ): Promise<TelegramFileRef | null> {
-  if (!token || !chatId || !fs.existsSync(filePath)) return null;
+  if (!token || !chatId) return null;
   try {
-    const stat = fs.statSync(filePath);
+    const stat = await fs.promises.stat(filePath).catch(() => null);
     // Telegram Bot API upload limit is 50 MB
-    if (!stat.isFile() || stat.size <= 0 || stat.size > 48 * 1024 * 1024) {
+    if (!stat || !stat.isFile() || stat.size <= 0 || stat.size > 48 * 1024 * 1024) {
       return null;
     }
 
-    const buffer = fs.readFileSync(filePath);
+    const buffer = await fs.promises.readFile(filePath);
     const blob = new Blob([buffer]);
     const form = new FormData();
     form.append('chat_id', chatId);

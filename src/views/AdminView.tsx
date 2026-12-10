@@ -165,12 +165,13 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigateHome, onSelectAp
     setApkUploadProgress(0);
     setApkUploadStatus(`Uploading ${file.name} (0% • 0 B / ${formatBytesDisplay(file.size)})...`);
     try {
-      const res = await adminUploadFile(file, (percent, loaded, total) => {
+      const res = await adminUploadFile(file, (percent, loaded, total, speedBps) => {
         setApkUploadProgress(percent);
+        const speedText = speedBps && speedBps > 0 ? ` • ${formatBytesDisplay(speedBps)}/s` : '';
         setApkUploadStatus(
           percent >= 100
             ? `Finalizing ${file.name}...`
-            : `Uploading ${file.name} (${percent}% • ${formatBytesDisplay(loaded)} / ${formatBytesDisplay(total)})`
+            : `Uploading ${file.name} (${percent}% • ${formatBytesDisplay(loaded)} / ${formatBytesDisplay(total)}${speedText})`
         );
       });
       const currentLinks = [...(editingApp.downloadLinks || [])];
