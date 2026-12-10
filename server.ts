@@ -406,6 +406,21 @@ app.get('/ads.txt', (_req: Request, res: Response) => {
   res.send('google.com, pub-1827204979975619, DIRECT, f08c47fec0942fa0\n');
 });
 
+app.get('/favicon.ico', (_req: Request, res: Response) => {
+  const candidates = [
+    path.join(process.cwd(), 'dist', 'favicon.ico'),
+    path.join(process.cwd(), 'public', 'favicon.ico'),
+  ];
+  for (const icoPath of candidates) {
+    if (fs.existsSync(icoPath)) {
+      res.setHeader('Content-Type', 'image/x-icon');
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      return res.sendFile(icoPath);
+    }
+  }
+  return res.status(404).end();
+});
+
 app.get('/sitemap.xml', (req: Request, res: Response) => {
   const origin = resolveRequestOrigin(req);
   res.setHeader('Content-Type', 'application/xml; charset=utf-8');

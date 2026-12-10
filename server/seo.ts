@@ -147,7 +147,13 @@ function buildAppSeo(appItem: AppItem, origin: string, siteName: string): Resolv
     publisher: {
       '@type': 'Organization',
       name: siteName,
-      url: origin,
+      url: `${origin}/`,
+      logo: {
+        '@type': 'ImageObject',
+        url: `${origin}/favicon-192.png`,
+        width: 192,
+        height: 192,
+      },
     },
     offers: {
       '@type': 'Offer',
@@ -263,12 +269,36 @@ function buildDefaultSeo(pathname: string, origin: string): ResolvedSeoData {
   const canonicalUrl = `${origin}${sectionMeta ? cleanPath : '/'}`;
 
   const publishedApps = (data.apps || []).filter((a) => a.status === 'published').slice(0, 25);
+  const altNames = ['AshApk Store', 'Ash Apk', 'Ash Apk Store'].filter(
+    (n) => n.toLowerCase() !== siteName.toLowerCase()
+  );
   const jsonLd: Record<string, unknown> = {
     '@context': 'https://schema.org',
-    '@type': 'WebSite',
-    name: siteName,
-    url: origin,
-    description: siteDesc,
+    '@graph': [
+      {
+        '@type': 'WebSite',
+        '@id': `${origin}/#website`,
+        name: siteName,
+        alternateName: altNames,
+        url: `${origin}/`,
+        description: siteDesc,
+        publisher: {
+          '@id': `${origin}/#organization`,
+        },
+      },
+      {
+        '@type': 'Organization',
+        '@id': `${origin}/#organization`,
+        name: siteName,
+        url: `${origin}/`,
+        logo: {
+          '@type': 'ImageObject',
+          url: `${origin}/favicon-192.png`,
+          width: 192,
+          height: 192,
+        },
+      },
+    ],
   };
 
   const linksList = publishedApps
@@ -294,7 +324,7 @@ function buildDefaultSeo(pathname: string, origin: string): ResolvedSeoData {
     canonicalUrl,
     siteName,
     ogType: 'website',
-    imageUrl: `${origin}/site-icon.png`,
+    imageUrl: `${origin}/favicon-192.png`,
     robots,
     jsonLd,
     noscriptHtml,
@@ -352,6 +382,10 @@ export function injectSeoIntoHtml(html: string, pathname: string, origin: string
   out = out.replace(
     /<meta\s+property="og:site_name"\s+content="[^"]*"\s*\/?>/i,
     `<meta property="og:site_name" content="${safeSiteName}" />`
+  );
+  out = out.replace(
+    /<meta\s+name="application-name"\s+content="[^"]*"\s*\/?>/i,
+    `<meta name="application-name" content="${safeSiteName}" />`
   );
   out = out.replace(
     /<meta\s+name="twitter:title"\s+content="[^"]*"\s*\/?>/i,

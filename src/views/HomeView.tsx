@@ -67,6 +67,10 @@ export const HomeView: React.FC<HomeViewProps> = ({ settings, onSelectApp, onNav
         </div>
       )}
 
+      <h1 className="px-1 text-base sm:text-lg font-extrabold text-slate-900 tracking-tight">
+        {settings?.siteName || 'AshApk'} — {settings?.tagline || 'Classic & Verified Android APK Store'}
+      </h1>
+
       {adsOn && <AdSlot html={settings?.adHeaderHtml} label="Header Ad" />}
 
       {banners.length > 0 && <BannerSlider banners={banners} onSelectApp={onSelectApp} />}

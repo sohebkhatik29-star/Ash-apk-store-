@@ -38,7 +38,7 @@ export const AshApkLogo: React.FC<AshApkLogoProps> = ({
         className={`relative ${iconSizes[size]} rounded-full overflow-hidden bg-black shadow-md shadow-emerald-950/20 flex items-center justify-center shrink-0 border border-emerald-500/50 group-hover:scale-105 transition-transform`}
       >
         <img
-          src="/site-icon.png"
+          src="/favicon-192.png"
           alt={`${resolvedName} Logo`}
           className="w-full h-full object-cover"
         />
