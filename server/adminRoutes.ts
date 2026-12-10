@@ -9,6 +9,23 @@ import { requireAdminAuth, AuthRequest, hashPassword } from './auth.js';
 import { AppItem, Category, Banner, SiteSettings } from '../src/types.js';
 import { initTelegramBot, getTelegramBotStatusInfo } from './telegramBot.js';
 import { saveFileToGridFS } from './fileStorage.js';
+import {
+  mirrorFileToTelegramChat,
+  resolveTelegramBackupChatId,
+  resolveTelegramBotToken,
+} from './telegramBackup.js';
+
+function mirrorUploadToTelegramBg(filePath: string, filename: string) {
+  const settings = db.getData().settings;
+  const token = resolveTelegramBotToken(settings.telegramBotToken);
+  const chatId = resolveTelegramBackupChatId(settings.telegramAdminChatId);
+  if (!token || !chatId) return;
+  void mirrorFileToTelegramChat(token, chatId, filePath, filename).then((ref) => {
+    if (ref) {
+      db.registerTelegramFile(filename, ref);
+    }
+  });
+}
 
 const MAX_UPLOAD_BYTES = 3 * 1024 * 1024 * 1024; // 3 GB
 const MAX_CHUNK_BYTES = 10 * 1024 * 1024; // 10 MB per chunk
@@ -404,6 +421,7 @@ export function setupAdminRoutes(app: Express, uploadsDir: string) {
       moveFileSafe(session.tmpPath, finalPath);
       uploadSessions.delete(uploadId);
       void saveFileToGridFS(finalPath, session.safeFilename);
+      mirrorUploadToTelegramBg(finalPath, session.safeFilename);
 
       const sizeFormatted = formatBytes(stat.size);
       db.logActivity('UPLOAD_FILE', `Uploaded: ${session.originalName} (${sizeFormatted})`, req.user?.username || 'admin');
@@ -426,6 +444,7 @@ export function setupAdminRoutes(app: Express, uploadsDir: string) {
     if (!req.file) return res.status(400).json({ error: 'No file was selected for upload.' });
     const filePath = path.join(uploadsDir, req.file.filename);
     void saveFileToGridFS(filePath, req.file.filename, req.file.mimetype);
+    mirrorUploadToTelegramBg(filePath, req.file.filename);
     const fileUrl = `/uploads/${req.file.filename}`;
     const sizeFormatted = formatBytes(req.file.size);
     db.logActivity('UPLOAD_FILE', `Uploaded: ${req.file.originalname} (${sizeFormatted})`, req.user?.username || 'admin');

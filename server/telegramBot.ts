@@ -7,7 +7,13 @@ import https from 'https';
 import http from 'http';
 import crypto from 'crypto';
 import { db } from './db.js';
-import { saveFileToGridFS } from './fileStorage.js';
+import { saveFileToGridFS, restoreFileFromGridFS } from './fileStorage.js';
+import {
+  getTelegramDirectFileUrl,
+  mirrorFileToTelegramChat,
+  resolveTelegramBackupChatId,
+  resolveTelegramBotToken,
+} from './telegramBackup.js';
 import { AppItem, AppType, DownloadLink } from '../src/types.js';
 
 const TELEGRAM_BOT_MAX_DOWNLOAD = 20 * 1024 * 1024;
@@ -282,7 +288,13 @@ async function downloadViaUrlToFile(
   });
 }
 
-async function downloadImageFromTelegram(bot: any, fileId: string, prefix: string): Promise<string | null> {
+async function downloadImageFromTelegram(
+  bot: any,
+  fileId: string,
+  prefix: string,
+  chatId?: number | string,
+  messageId?: number
+): Promise<string | null> {
   try {
     const fileLink: string = await bot.getFileLink(fileId);
     const ext = path.extname(fileLink.split('?')[0]).toLowerCase() || '.jpg';
@@ -291,6 +303,7 @@ async function downloadImageFromTelegram(bot: any, fileId: string, prefix: strin
     const destPath = path.join(getUploadsDir(), destName);
     const ok = await downloadViaUrlToFile(fileLink, destPath, 0);
     if (ok) {
+      db.registerTelegramFile(destName, { fileId, chatId, messageId });
       await saveFileToGridFS(destPath, destName, `image/${safeExt.replace('.', '')}`);
       return `/uploads/${destName}`;
     }
@@ -322,12 +335,20 @@ export async function recoverTelegramFileToDisk(
       const token = currentBotToken || (process.env.TELEGRAM_BOT_TOKEN || db.getData().settings.telegramBotToken || '').trim();
 
       let recovered = false;
-      if (bot && meta.fileId) {
-        try {
-          const fileLink: string = await bot.getFileLink(meta.fileId);
-          recovered = await downloadViaUrlToFile(fileLink, tmpPath, 0);
-        } catch {
-          recovered = false;
+      if (meta.fileId) {
+        if (bot) {
+          try {
+            const fileLink: string = await bot.getFileLink(meta.fileId);
+            recovered = await downloadViaUrlToFile(fileLink, tmpPath, 0);
+          } catch {
+            recovered = false;
+          }
+        }
+        if (!recovered && token) {
+          const directUrl = await getTelegramDirectFileUrl(token, meta.fileId);
+          if (directUrl) {
+            recovered = await downloadViaUrlToFile(directUrl, tmpPath, 0);
+          }
         }
       }
 
@@ -355,7 +376,16 @@ export async function recoverTelegramFileToDisk(
 
       if (recovered && fs.existsSync(tmpPath) && fs.statSync(tmpPath).size > 0) {
         fs.renameSync(tmpPath, destPath);
-        void saveFileToGridFS(destPath, filename, 'application/vnd.android.package-archive');
+        const ext = path.extname(filename).toLowerCase();
+        const mime =
+          ext === '.png'
+            ? 'image/png'
+            : ext === '.webp'
+              ? 'image/webp'
+              : ext === '.jpg' || ext === '.jpeg'
+                ? 'image/jpeg'
+                : 'application/vnd.android.package-archive';
+        void saveFileToGridFS(destPath, filename, mime);
         return true;
       }
       fs.rmSync(tmpPath, { force: true });
@@ -698,7 +728,85 @@ function setupBotHandlers(bot: any, botToken: string) {
         `⚡ Auto Large File (2GB+): ${creds ? '✅ MTProto Active' : '⚠️ Standard 20MB (Add API ID/Hash in Admin → Bot for >20MB)'}\n\n` +
         `📤 *Kaise use karein:*\n` +
         `Seedha koi bhi *.apk / .xapk / .zip* file bhejein ya forward karein — bot pehle APK upload karega aur phir ek-ek karke saari details (Name, Developer, Category, Icon, Banner, Multiple Screenshots) maangega!\n\n` +
-        `Commands: /apps | /skip | /cancel`,
+        `Commands: /apps | /backup | /sync_images | /skip | /cancel`,
+      { parse_mode: 'Markdown' }
+    );
+  });
+
+  bot.onText(/\/backup/, async (msg: any) => {
+    if (!isAuthorizedTelegramUser(msg.from?.id)) {
+      return bot.sendMessage(msg.chat.id, '⛔ Access Denied!');
+    }
+    const status = await db.forceTelegramBackup();
+    if (status.ok) {
+      bot.sendMessage(
+        msg.chat.id,
+        `☁️ *Telegram Cloud Backup Updated!*\n━━━━━━━━━━━━━━━━━━\n📱 Saved Apps: *${status.appsCount}*\n🖼️ Cloud Files Indexed: *${status.filesCount}*\n📌 Pinned Message ID: \`${status.messageId}\`\n\nAb bina MongoDB ke bhi Render reset hone par data & files automatically wapas aa jayenge! (Is pinned backup message ko delete/unpin na karein.)`,
+        { parse_mode: 'Markdown' }
+      );
+    } else {
+      bot.sendMessage(msg.chat.id, '❌ Telegram Cloud Backup failed. Check bot token & permissions.');
+    }
+  });
+
+  bot.onText(/\/sync_images/, async (msg: any) => {
+    if (!isAuthorizedTelegramUser(msg.from?.id)) {
+      return bot.sendMessage(msg.chat.id, '⛔ Access Denied!');
+    }
+    const data = db.getData();
+    const token = resolveTelegramBotToken(data.settings.telegramBotToken);
+    const backupChatId = resolveTelegramBackupChatId(data.settings.telegramAdminChatId) || String(msg.chat.id);
+    const uploadsDir = getUploadsDir();
+
+    const candidateUrls = new Set<string>();
+    for (const appItem of data.apps || []) {
+      if (appItem.icon) candidateUrls.add(appItem.icon);
+      if (appItem.banner) candidateUrls.add(appItem.banner);
+      for (const s of appItem.screenshots || []) {
+        if (s) candidateUrls.add(s);
+      }
+    }
+
+    const toSync: string[] = [];
+    for (const rawUrl of candidateUrls) {
+      const clean = String(rawUrl || '').split('?')[0].trim();
+      if (!clean.startsWith('/uploads/')) continue;
+      const filename = path.basename(clean);
+      if (!filename || db.getTelegramFile(filename)) continue;
+      toSync.push(filename);
+    }
+
+    if (toSync.length === 0) {
+      await db.forceTelegramBackup();
+      return bot.sendMessage(msg.chat.id, '✅ Saari images pehle se Telegram Cloud mein synced hain!');
+    }
+
+    const progress = await bot.sendMessage(
+      msg.chat.id,
+      `☁️ *Purani ${toSync.length} images ko Telegram Cloud mein sync kar rahe hain...*`,
+      { parse_mode: 'Markdown' }
+    );
+
+    let syncedCount = 0;
+    for (const filename of toSync) {
+      const destPath = path.join(uploadsDir, filename);
+      if (!fs.existsSync(destPath)) {
+        await restoreFileFromGridFS(filename, destPath).catch(() => false);
+      }
+      if (!fs.existsSync(destPath)) continue;
+      const ref = await mirrorFileToTelegramChat(token, backupChatId, destPath, filename);
+      if (ref) {
+        db.registerTelegramFile(filename, ref);
+        syncedCount += 1;
+      }
+    }
+
+    const backupStatus = await db.forceTelegramBackup();
+    await safeEditMessage(
+      bot,
+      msg.chat.id,
+      progress.message_id,
+      `✅ *Image Cloud Sync Complete!*\nSynced: *${syncedCount}/${toSync.length}* images\nTotal Cloud Files: *${backupStatus.filesCount}*\n\nAb MongoDB ke bina bhi purani saari images & APKs safe rahenge!`,
       { parse_mode: 'Markdown' }
     );
   });
@@ -746,7 +854,7 @@ function setupBotHandlers(bot: any, botToken: string) {
     const best = photos[photos.length - 1];
     if (!best?.file_id) return;
 
-    await handleIncomingImage(bot, chatId, session, best.file_id);
+    await handleIncomingImage(bot, chatId, session, best.file_id, msg.message_id);
   });
 
   bot.on('document', async (msg: any) => {
@@ -768,7 +876,7 @@ function setupBotHandlers(bot: any, botToken: string) {
       ['ICON', 'BANNER', 'SCREENSHOTS'].includes(sessionExisting.step) &&
       (mime.startsWith('image/') || ['.png', '.jpg', '.jpeg', '.webp'].includes(ext))
     ) {
-      await handleIncomingImage(bot, chatId, sessionExisting, doc.file_id);
+      await handleIncomingImage(bot, chatId, sessionExisting, doc.file_id, msg.message_id);
       return;
     }
 
@@ -1064,21 +1172,27 @@ function setupBotHandlers(bot: any, botToken: string) {
   });
 }
 
-async function handleIncomingImage(bot: any, chatId: number, session: UploadWizardSession, fileId: string) {
+async function handleIncomingImage(
+  bot: any,
+  chatId: number,
+  session: UploadWizardSession,
+  fileId: string,
+  messageId?: number
+) {
   if (session.step === 'ICON') {
-    const saved = await downloadImageFromTelegram(bot, fileId, 'icon');
+    const saved = await downloadImageFromTelegram(bot, fileId, 'icon', chatId, messageId);
     if (saved) session.icon = saved;
     session.step = 'BANNER';
     return promptNextStep(bot, chatId, session);
   }
   if (session.step === 'BANNER') {
-    const saved = await downloadImageFromTelegram(bot, fileId, 'banner');
+    const saved = await downloadImageFromTelegram(bot, fileId, 'banner', chatId, messageId);
     if (saved) session.banner = saved;
     session.step = 'SCREENSHOTS';
     return promptNextStep(bot, chatId, session);
   }
   if (session.step === 'SCREENSHOTS') {
-    const saved = await downloadImageFromTelegram(bot, fileId, 'ss');
+    const saved = await downloadImageFromTelegram(bot, fileId, 'ss', chatId, messageId);
     if (saved && session.screenshots.length < 15) {
       session.screenshots.push(saved);
     }
@@ -1150,6 +1264,12 @@ async function publishAppToWebsite(bot: any, chatId: number, session: UploadWiza
     const links: DownloadLink[] = [];
 
     if (session.localUploadUrl) {
+      const storedFilename = path.basename(session.localUploadUrl);
+      db.registerTelegramFile(storedFilename, {
+        fileId: session.fileId,
+        chatId: session.chatId,
+        messageId: session.messageId,
+      });
       links.push({
         id: `dl_${Date.now()}_1`,
         title: `DOWNLOAD APK ${session.version}`,
@@ -1158,7 +1278,7 @@ async function publishAppToWebsite(bot: any, chatId: number, session: UploadWiza
         tag: 'RECOMMENDED',
         size: session.fileSizeStr,
         url: session.localUploadUrl,
-        storedFilename: path.basename(session.localUploadUrl),
+        storedFilename,
         telegramFileId: session.fileId,
         telegramChatId: session.chatId,
         telegramMessageId: session.messageId,

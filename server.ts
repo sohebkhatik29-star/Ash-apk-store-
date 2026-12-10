@@ -68,6 +68,12 @@ function sendUploadedPackageFile(req: Request, res: Response, filePath: string, 
 function findTelegramRecoveryMeta(filename: string) {
   const cleanName = path.basename(String(filename || '').split('?')[0]);
   if (!cleanName) return null;
+
+  const indexed = db.getTelegramFile(cleanName);
+  if (indexed && (indexed.fileId || indexed.messageId)) {
+    return indexed;
+  }
+
   const apps = db.getData().apps || [];
   for (const appItem of apps) {
     for (const link of appItem.downloadLinks || []) {
@@ -151,7 +157,13 @@ app.get('/api/check-upload', async (req: Request, res: Response) => {
 });
 
 app.get('/api/health', (_req: Request, res: Response) => {
-  res.json({ ok: true, mongoConnected: db.isMongoConnected() });
+  res.json({
+    ok: true,
+    mongoConnected: db.isMongoConnected(),
+    telegramBackupActive: db.isTelegramBackupActive(),
+    appsCount: db.getData().apps.length,
+    cloudFilesCount: Object.keys(db.getData().telegramFiles || {}).length,
+  });
 });
 
 app.get('/api/settings', (_req: Request, res: Response) => {
@@ -220,7 +232,7 @@ app.get('/api/apps/:slug', (req: Request, res: Response) => {
   const appItem = data.apps.find((a: any) => a.slug === req.params.slug || a.id === req.params.slug);
   if (!appItem) return res.status(404).json({ error: 'App not found' });
   appItem.views = (appItem.views || 0) + 1;
-  db.save();
+  db.save({ skipRemoteBackup: true });
   const relatedApps = data.apps.filter((a: any) => a.id !== appItem.id && a.status === 'published' && (a.category.toLowerCase() === appItem.category.toLowerCase() || a.type === appItem.type)).slice(0, 8);
   const moreFromDev = data.apps.filter((a: any) => a.id !== appItem.id && a.status === 'published' && a.developer.toLowerCase() === appItem.developer.toLowerCase()).slice(0, 4);
   res.json({ app: appItem, relatedApps, moreFromDev });
@@ -453,6 +465,9 @@ async function startServer() {
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`[AshApk] Server running on http://0.0.0.0:${PORT}`);
     initTelegramBot();
+    if (!db.getData().telegramBackup?.messageId) {
+      void db.forceTelegramBackup();
+    }
   });
 }
 

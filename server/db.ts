@@ -3,6 +3,14 @@ import path from 'path';
 import { MongoClient, Db } from 'mongodb';
 import { hashPassword } from './auth.js';
 import { AppItem, Category, Banner, NewsArticle, AppComment, SiteSettings, ActivityLog } from '../src/types.js';
+import {
+  TelegramFileRef,
+  TelegramBackupMeta,
+  resolveTelegramBotToken,
+  resolveTelegramBackupChatId,
+  restoreDatabaseFromTelegram,
+  syncDatabaseToTelegram,
+} from './telegramBackup.js';
 
 const DATA_DIR = path.join(process.cwd(), 'data');
 const DB_FILE = path.join(DATA_DIR, 'db.json');
@@ -23,6 +31,8 @@ export interface DatabaseSchema {
   comments: AppComment[];
   settings: SiteSettings;
   activityLogs: ActivityLog[];
+  telegramFiles?: Record<string, TelegramFileRef>;
+  telegramBackup?: TelegramBackupMeta;
 }
 
 function getInitialData(): DatabaseSchema {
@@ -732,9 +742,24 @@ class DatabaseManager {
   private mongoClient: MongoClient | null = null;
   private mongoDb: Db | null = null;
   private mongoWriteQueue: Promise<void> = Promise.resolve();
+  private telegramBackupQueue: Promise<TelegramBackupMeta | null> = Promise.resolve(null);
+  private telegramBackupTimer: NodeJS.Timeout | null = null;
+  private telegramBackupDirty = false;
+  private lastTelegramBackupSuccess = false;
 
   constructor() {
     this.data = getInitialData();
+  }
+
+  private mergeWithDefaults(parsed: any): DatabaseSchema {
+    const defaults = getInitialData();
+    return {
+      ...defaults,
+      ...parsed,
+      settings: { ...defaults.settings, ...(parsed?.settings || {}) },
+      telegramFiles: parsed?.telegramFiles && typeof parsed.telegramFiles === 'object' ? parsed.telegramFiles : {},
+      telegramBackup: parsed?.telegramBackup || undefined,
+    };
   }
 
   private loadFromLocalDisk(): DatabaseSchema | null {
@@ -742,12 +767,7 @@ class DatabaseManager {
       if (fs.existsSync(DB_FILE)) {
         const fileContent = fs.readFileSync(DB_FILE, 'utf-8');
         const parsed = JSON.parse(fileContent);
-        const defaults = getInitialData();
-        return {
-          ...defaults,
-          ...parsed,
-          settings: { ...defaults.settings, ...(parsed.settings || {}) },
-        };
+        return this.mergeWithDefaults(parsed);
       }
     } catch (err) {
       console.warn('Error reading local db.json:', err);
@@ -782,29 +802,32 @@ class DatabaseManager {
 
           const col = dbInstance.collection<StoreStateDocument>('store_state');
           const remoteDoc = await col.findOne({ _id: 'main' });
-          const defaults = getInitialData();
 
           if (remoteDoc && remoteDoc.payload) {
-            this.data = {
-              ...defaults,
-              ...remoteDoc.payload,
-              settings: { ...defaults.settings, ...(remoteDoc.payload.settings || {}) },
-            };
+            this.data = this.mergeWithDefaults(remoteDoc.payload);
             this.writeLocalDisk();
             console.log(`[AshApk] MongoDB connected (${mongoDbName}): loaded ${this.data.apps.length} apps.`);
           } else {
+            const tgRestored = await this.tryRestoreFromTelegram();
+            if (tgRestored) {
+              console.log(`[AshApk] Seeded MongoDB from Telegram Cloud Backup (${this.data.apps.length} apps).`);
+            } else {
+              console.log(`[AshApk] MongoDB connected (${mongoDbName}): seeded initial catalog.`);
+            }
             await col.updateOne(
               { _id: 'main' },
               { $set: { payload: this.data, updatedAt: new Date().toISOString() } },
               { upsert: true }
             );
-            console.log(`[AshApk] MongoDB connected (${mongoDbName}): seeded initial catalog.`);
           }
         } catch (err: any) {
-          console.error('[AshApk] MongoDB connection error (falling back to local db.json):', err?.message || err);
+          console.error('[AshApk] MongoDB connection error (checking Telegram Cloud Backup):', err?.message || err);
         }
-      } else {
-        if (!localData) {
+      }
+
+      if (!this.mongoDb) {
+        const restored = await this.tryRestoreFromTelegram(Boolean(localData));
+        if (!restored && !localData) {
           this.writeLocalDisk();
         }
       }
@@ -813,6 +836,36 @@ class DatabaseManager {
     })();
 
     return this.initPromise;
+  }
+
+  private async tryRestoreFromTelegram(hasLocalDisk = false): Promise<boolean> {
+    const token = resolveTelegramBotToken(this.data.settings.telegramBotToken);
+    const chatId = resolveTelegramBackupChatId(this.data.settings.telegramAdminChatId);
+    if (!token || !chatId) return false;
+
+    const restored = await restoreDatabaseFromTelegram<DatabaseSchema>(token, chatId);
+    if (!restored) return false;
+
+    const localTs = this.data.telegramBackup?.updatedAt
+      ? new Date(this.data.telegramBackup.updatedAt).getTime()
+      : 0;
+    const remoteTs = restored.meta.updatedAt
+      ? new Date(restored.meta.updatedAt).getTime()
+      : 0;
+
+    if (!hasLocalDisk || remoteTs >= localTs) {
+      this.data = this.mergeWithDefaults({
+        ...restored.data,
+        telegramBackup: restored.meta,
+      });
+      this.writeLocalDisk();
+      this.lastTelegramBackupSuccess = true;
+      console.log(
+        `[AshApk] Telegram Cloud Backup restored: ${this.data.apps.length} apps, ${Object.keys(this.data.telegramFiles || {}).length} cloud files.`
+      );
+      return true;
+    }
+    return false;
   }
 
   private writeLocalDisk() {
@@ -828,7 +881,50 @@ class DatabaseManager {
     }
   }
 
-  public save() {
+  private runTelegramBackupNow(): Promise<TelegramBackupMeta | null> {
+    const token = resolveTelegramBotToken(this.data.settings.telegramBotToken);
+    const chatId = resolveTelegramBackupChatId(this.data.settings.telegramAdminChatId);
+    if (!token || !chatId) {
+      return Promise.resolve(null);
+    }
+    this.telegramBackupDirty = false;
+    const snapshot = JSON.parse(JSON.stringify(this.data)) as Record<string, any>;
+    const existingMeta = this.data.telegramBackup || null;
+
+    this.telegramBackupQueue = this.telegramBackupQueue
+      .then(async () => {
+        const nextMeta = await syncDatabaseToTelegram(token, chatId, snapshot, existingMeta);
+        if (nextMeta) {
+          this.data.telegramBackup = nextMeta;
+          this.lastTelegramBackupSuccess = true;
+          this.writeLocalDisk();
+        }
+        return nextMeta;
+      })
+      .catch((err) => {
+        console.error('[AshApk] Telegram backup queue error:', err?.message || err);
+        return null;
+      });
+
+    return this.telegramBackupQueue;
+  }
+
+  private scheduleTelegramBackup() {
+    const token = resolveTelegramBotToken(this.data.settings.telegramBotToken);
+    const chatId = resolveTelegramBackupChatId(this.data.settings.telegramAdminChatId);
+    if (!token || !chatId) return;
+
+    this.telegramBackupDirty = true;
+    if (this.telegramBackupTimer) {
+      clearTimeout(this.telegramBackupTimer);
+    }
+    this.telegramBackupTimer = setTimeout(() => {
+      this.telegramBackupTimer = null;
+      void this.runTelegramBackupNow();
+    }, 3000);
+  }
+
+  public save(options?: { skipRemoteBackup?: boolean }) {
     this.writeLocalDisk();
     if (this.mongoDb) {
       const snapshot = JSON.parse(JSON.stringify(this.data)) as DatabaseSchema;
@@ -845,20 +941,64 @@ class DatabaseManager {
           console.error('[AshApk] MongoDB save error:', err?.message || err);
         });
     }
+    if (!options?.skipRemoteBackup) {
+      this.scheduleTelegramBackup();
+    }
   }
 
   public async saveAndSync(): Promise<void> {
-    this.save();
-    await this.mongoWriteQueue;
+    this.save({ skipRemoteBackup: true });
+    if (this.telegramBackupTimer) {
+      clearTimeout(this.telegramBackupTimer);
+      this.telegramBackupTimer = null;
+    }
+    await Promise.all([this.mongoWriteQueue, this.runTelegramBackupNow()]);
+  }
+
+  public async forceTelegramBackup(): Promise<{ ok: boolean; appsCount: number; filesCount: number; messageId?: number }> {
+    if (this.telegramBackupTimer) {
+      clearTimeout(this.telegramBackupTimer);
+      this.telegramBackupTimer = null;
+    }
+    const meta = await this.runTelegramBackupNow();
+    return {
+      ok: Boolean(meta),
+      appsCount: this.data.apps.length,
+      filesCount: Object.keys(this.data.telegramFiles || {}).length,
+      messageId: meta?.messageId,
+    };
   }
 
   public async flush(): Promise<void> {
-    await this.mongoWriteQueue;
+    if (this.telegramBackupTimer) {
+      clearTimeout(this.telegramBackupTimer);
+      this.telegramBackupTimer = null;
+    }
+    if (this.telegramBackupDirty) {
+      await this.runTelegramBackupNow();
+    }
+    await Promise.all([this.mongoWriteQueue, this.telegramBackupQueue]);
     if (this.mongoClient) {
       await this.mongoClient.close().catch(() => {});
       this.mongoClient = null;
       this.mongoDb = null;
     }
+  }
+
+  public registerTelegramFile(rawFilename: string, meta: TelegramFileRef) {
+    const clean = path.basename(String(rawFilename || '').split('?')[0]);
+    if (!clean || !meta?.fileId) return;
+    if (!this.data.telegramFiles) {
+      this.data.telegramFiles = {};
+    }
+    this.data.telegramFiles[clean] = meta;
+    this.save();
+  }
+
+  public getTelegramFile(rawFilename: string): TelegramFileRef | null {
+    const clean = path.basename(String(rawFilename || '').split('?')[0]);
+    if (!clean) return null;
+    return this.data.telegramFiles?.[clean] || null;
   }
 
   public getMongoDb(): Db | null {
@@ -867,6 +1007,12 @@ class DatabaseManager {
 
   public isMongoConnected(): boolean {
     return Boolean(this.mongoDb);
+  }
+
+  public isTelegramBackupActive(): boolean {
+    const token = resolveTelegramBotToken(this.data.settings.telegramBotToken);
+    const chatId = resolveTelegramBackupChatId(this.data.settings.telegramAdminChatId);
+    return Boolean(token && chatId && (this.lastTelegramBackupSuccess || this.data.telegramBackup?.messageId));
   }
 
   public getData(): DatabaseSchema {
@@ -885,7 +1031,7 @@ class DatabaseManager {
     if (this.data.activityLogs.length > 200) {
       this.data.activityLogs = this.data.activityLogs.slice(0, 200);
     }
-    this.save();
+    this.save({ skipRemoteBackup: true });
   }
 }
 
