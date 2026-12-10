@@ -75,6 +75,8 @@ const userSessions = new Map<number, UploadWizardSession>();
 let botInstance: any = null;
 let currentBotToken: string | null = null;
 let botMeta: { username?: string; firstName?: string; botId?: number } = {};
+let lastBotError = '';
+let botInitPromise: Promise<{ success: boolean; message: string; botUser?: string }> | null = null;
 
 let mtprotoClient: TelegramClient | null = null;
 let mtprotoKey = '';
@@ -117,7 +119,14 @@ function getMtprotoCreds(): { apiId: number; apiHash: string } | null {
   const rawId = (process.env.TELEGRAM_API_ID || settings.telegramApiId || '').trim();
   const rawHash = (process.env.TELEGRAM_API_HASH || settings.telegramApiHash || '').trim();
   const apiId = Number(rawId);
-  if (!Number.isInteger(apiId) || apiId <= 0 || !rawHash) return null;
+  if (
+    !Number.isInteger(apiId) ||
+    apiId <= 0 ||
+    !rawHash ||
+    rawHash.startsWith('MY_')
+  ) {
+    return null;
+  }
   return { apiId, apiHash: rawHash };
 }
 
@@ -577,10 +586,10 @@ export async function recoverTelegramFileToDisk(
       if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
 
       if (!botInstance) {
-        initTelegramBot();
+        await initTelegramBot();
       }
       const bot = botInstance;
-      const token = currentBotToken || (process.env.TELEGRAM_BOT_TOKEN || db.getData().settings.telegramBotToken || '').trim();
+      const token = currentBotToken || resolveTelegramBotToken(db.getData().settings.telegramBotToken);
 
       let recovered = false;
 
@@ -681,50 +690,111 @@ export async function recoverTelegramFileToDisk(
   return task;
 }
 
-export function initTelegramBot(): { success: boolean; message: string; botUser?: string } {
-  const settings = db.getData().settings;
-  const token = (process.env.TELEGRAM_BOT_TOKEN || settings.telegramBotToken || '').trim();
-  if (!token) {
-    if (botInstance) {
-      try {
-        botInstance.stopPolling();
-      } catch {}
-      botInstance = null;
-      currentBotToken = null;
-      botMeta = {};
-    }
-    return { success: false, message: 'No Telegram bot token configured.' };
-  }
-  if (botInstance && currentBotToken === token) {
-    return { success: true, message: 'Telegram Bot already running.', botUser: botMeta.username };
-  }
+async function stopActiveBotInstance() {
+  if (!botInstance) return;
+  const prev = botInstance;
+  botInstance = null;
+  currentBotToken = null;
+  botMeta = {};
   try {
-    if (botInstance) {
-      try {
-        botInstance.stopPolling();
-      } catch {}
-    }
-    const bot = new TelegramBot(token, { polling: true });
-    bot.on('polling_error', (err: any) => {
-      const msg = String(err?.message || err || '');
-      if (!msg.includes('409 Conflict')) {
-        console.error('[AshApk] Telegram polling error:', msg);
-      }
-    });
-    botInstance = bot;
-    currentBotToken = token;
-    setupBotHandlers(bot, token);
-    bot
-      .getMe()
-      .then((me: any) => {
-        botMeta = { username: me.username, firstName: me.first_name, botId: me.id };
-        console.log(`[AshApk] Telegram Bot @${me.username} ready (Admin ID locked: ${Array.from(getAllowedAdminIds()).join(', ')})`);
-      })
-      .catch(() => {});
-    return { success: true, message: 'Telegram Bot initialized!' };
-  } catch (error: any) {
-    return { success: false, message: error.message || 'Failed to start bot' };
+    await prev.stopPolling();
+  } catch {
+    // ignore stopPolling errors
   }
+}
+
+export async function initTelegramBot(): Promise<{ success: boolean; message: string; botUser?: string }> {
+  if (botInitPromise) {
+    return botInitPromise;
+  }
+
+  botInitPromise = (async () => {
+    const settings = db.getData().settings;
+    const candidateTokens = Array.from(
+      new Set(
+        [process.env.TELEGRAM_BOT_TOKEN, settings.telegramBotToken]
+          .map((t) => String(t || '').trim())
+          .filter((t) => /^\d{5,}:[A-Za-z0-9_-]{20,}$/.test(t) && !t.startsWith('MY_'))
+      )
+    );
+
+    if (candidateTokens.length === 0) {
+      await stopActiveBotInstance();
+      lastBotError = '';
+      return { success: false, message: 'No valid Telegram bot token configured.' };
+    }
+
+    if (botInstance && currentBotToken && candidateTokens.includes(currentBotToken) && botMeta.botId) {
+      return {
+        success: true,
+        message: 'Telegram Bot already running.',
+        botUser: botMeta.username,
+      };
+    }
+
+    await stopActiveBotInstance();
+    lastBotError = '';
+
+    for (const token of candidateTokens) {
+      const bot = new TelegramBot(token, { polling: false });
+      bot.on('polling_error', (err: any) => {
+        const msg = String(err?.message || err || '');
+        if (msg.includes('409 Conflict')) return;
+        if (msg.includes('404') || msg.includes('401') || msg.includes('Unauthorized') || msg.includes('Not Found')) {
+          lastBotError = 'Invalid or revoked Telegram bot token. Please update your Bot Token.';
+          console.warn('[AshApk] Telegram polling stopped:', lastBotError);
+          if (botInstance === bot) {
+            void stopActiveBotInstance();
+          } else {
+            void bot.stopPolling().catch(() => {});
+          }
+          return;
+        }
+        console.warn('[AshApk] Telegram polling warning:', msg);
+      });
+
+      try {
+        const me = await bot.getMe();
+        if (!me?.id) {
+          throw new Error('Failed to verify Telegram bot identity');
+        }
+        botMeta = { username: me.username, firstName: me.first_name, botId: me.id };
+        botInstance = bot;
+        currentBotToken = token;
+        lastBotError = '';
+        setupBotHandlers(bot, token);
+        await bot.startPolling();
+        console.log(
+          `[AshApk] Telegram Bot @${me.username} ready (Admin ID locked: ${Array.from(getAllowedAdminIds()).join(', ')})`
+        );
+        return {
+          success: true,
+          message: `Connected as @${me.username}`,
+          botUser: me.username,
+        };
+      } catch (err: any) {
+        const errMsg = String(err?.message || err || 'Failed to verify bot token');
+        try {
+          await bot.stopPolling();
+        } catch {}
+        if (errMsg.includes('404') || errMsg.includes('401') || errMsg.includes('Unauthorized') || errMsg.includes('Not Found')) {
+          lastBotError = 'Invalid or revoked Telegram bot token (404/401). Please generate a new token from @BotFather.';
+        } else {
+          lastBotError = errMsg;
+        }
+        console.warn('[AshApk] Skipping invalid/unreachable Telegram bot token:', lastBotError);
+      }
+    }
+
+    return {
+      success: false,
+      message: lastBotError || 'Failed to connect Telegram Bot.',
+    };
+  })().finally(() => {
+    botInitPromise = null;
+  });
+
+  return botInitPromise;
 }
 
 export function getTelegramBot(): any {
@@ -733,8 +803,8 @@ export function getTelegramBot(): any {
 
 export function getTelegramBotStatusInfo() {
   const settings = db.getData().settings;
-  const token = (process.env.TELEGRAM_BOT_TOKEN || settings.telegramBotToken || '').trim();
-  const active = Boolean(botInstance && token);
+  const token = resolveTelegramBotToken(settings.telegramBotToken);
+  const active = Boolean(botInstance && botMeta.botId && token);
   const creds = getMtprotoCreds();
   return {
     configured: Boolean(token),
@@ -748,9 +818,11 @@ export function getTelegramBotStatusInfo() {
     adminTelegramId: Array.from(getAllowedAdminIds()).join(', '),
     message: active
       ? `Connected as @${botMeta.username || 'bot'}`
-      : token
-        ? 'Token saved, bot disconnected.'
-        : 'Bot token not configured.',
+      : lastBotError
+        ? lastBotError
+        : token
+          ? 'Token saved, bot disconnected.'
+          : 'Bot token not configured.',
   };
 }
 

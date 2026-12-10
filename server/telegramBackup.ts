@@ -23,8 +23,20 @@ export interface TelegramBackupMeta {
 const BACKUP_FILENAME = 'ashapk-db-backup.json';
 const BACKUP_CAPTION_PREFIX = '☁️ AshApk Cloud Backup';
 
+export function isValidTelegramBotTokenFormat(raw?: string): boolean {
+  const token = String(raw || '').trim();
+  if (!token || token.startsWith('MY_') || token === 'null' || token === 'undefined') {
+    return false;
+  }
+  return /^\d{5,}:[A-Za-z0-9_-]{20,}$/.test(token);
+}
+
 export function resolveTelegramBotToken(settingsToken?: string): string {
-  return (process.env.TELEGRAM_BOT_TOKEN || settingsToken || '').trim();
+  const envToken = String(process.env.TELEGRAM_BOT_TOKEN || '').trim();
+  if (isValidTelegramBotTokenFormat(envToken)) return envToken;
+  const savedToken = String(settingsToken || '').trim();
+  if (isValidTelegramBotTokenFormat(savedToken)) return savedToken;
+  return '';
 }
 
 export function resolveTelegramBackupChatId(settingsAdminChatId?: string): string {

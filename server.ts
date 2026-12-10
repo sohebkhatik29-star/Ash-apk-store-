@@ -475,10 +475,11 @@ async function startServer() {
   }
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`[AshApk] Server running on http://0.0.0.0:${PORT}`);
-    initTelegramBot();
-    if (!db.getData().telegramBackup?.messageId) {
-      void db.forceTelegramBackup();
-    }
+    void initTelegramBot().then((result) => {
+      if (result.success && !db.getData().telegramBackup?.messageId) {
+        void db.forceTelegramBackup();
+      }
+    });
   });
 }
 

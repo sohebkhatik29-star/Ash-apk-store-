@@ -345,8 +345,8 @@ export function setupAdminRoutes(app: Express, uploadsDir: string) {
     res.json(getTelegramBotStatusInfo());
   });
 
-  app.post('/api/admin/telegram-bot/restart', requireAdminAuth, (_req: AuthRequest, res: Response) => {
-    const result = initTelegramBot();
+  app.post('/api/admin/telegram-bot/restart', requireAdminAuth, async (_req: AuthRequest, res: Response) => {
+    const result = await initTelegramBot();
     const status = getTelegramBotStatusInfo();
     res.json({ ...status, success: result.success, message: result.message });
   });
