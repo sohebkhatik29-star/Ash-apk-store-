@@ -312,6 +312,7 @@ export function setupAdminRoutes(app: Express, uploadsDir: string) {
   app.put('/api/admin/settings', requireAdminAuth, async (req: AuthRequest, res: Response) => {
     const data = db.getData();
     const preservedSession = data.settings.telegramMtprotoSession;
+    const preservedGptToken = data.settings.gptApiToken;
     const body: Record<string, any> = { ...(req.body || {}) };
     for (const key of ['siteName', 'tagline', 'description', 'logoText', 'telegramUrl', 'contactEmail', 'noticeText']) {
       if (typeof body[key] === 'string') {
@@ -322,9 +323,19 @@ export function setupAdminRoutes(app: Express, uploadsDir: string) {
       body.telegramBotToken !== undefined &&
       body.telegramBotToken !== data.settings.telegramBotToken
     ) {
-      data.settings = { ...data.settings, ...body, telegramMtprotoSession: '' };
+      data.settings = {
+        ...data.settings,
+        ...body,
+        telegramMtprotoSession: '',
+        gptApiToken: preservedGptToken,
+      };
     } else {
-      data.settings = { ...data.settings, ...body, telegramMtprotoSession: preservedSession };
+      data.settings = {
+        ...data.settings,
+        ...body,
+        telegramMtprotoSession: preservedSession,
+        gptApiToken: preservedGptToken,
+      };
     }
     await db.saveAndSync();
     res.json(data.settings);

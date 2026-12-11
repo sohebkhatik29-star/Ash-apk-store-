@@ -8,6 +8,7 @@ import { comparePassword, generateToken, requireAdminAuth, AuthRequest } from '.
 import { initTelegramBot, getTelegramBot, recoverTelegramFileToDisk } from './server/telegramBot.js';
 import { restoreFileFromGridFS, hasFileInGridFS } from './server/fileStorage.js';
 import { setupAdminRoutes } from './server/adminRoutes.js';
+import { setupGptRoutes } from './server/gptRoutes.js';
 import {
   resolveRequestOrigin,
   injectSeoIntoHtml,
@@ -174,6 +175,7 @@ app.get('/api/settings', (_req: Request, res: Response) => {
     telegramMtprotoSession: _ms,
     telegramAdminChatId: _ac,
     gofileToken: _gt,
+    gptApiToken: _gpt,
     ...publicSettings
   } = db.getData().settings;
   res.json(publicSettings);
@@ -392,6 +394,7 @@ app.get('/api/admin/apps', requireAdminAuth, (_req: AuthRequest, res: Response) 
 
 // Full admin CRUD: create, update, delete apps + upload + categories + banners + settings
 setupAdminRoutes(app, uploadsDir);
+setupGptRoutes(app, uploadsDir);
 
 app.get('/robots.txt', (req: Request, res: Response) => {
   const origin = resolveRequestOrigin(req);

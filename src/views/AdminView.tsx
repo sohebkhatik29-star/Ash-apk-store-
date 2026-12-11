@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import {
   Shield, LayoutDashboard, Grid, Settings, LogOut, Plus, Trash2, Edit2,
-  Eye, EyeOff, Loader2, Bot, Menu, X, Home,
+  Eye, EyeOff, Loader2, Bot, Menu, X, Home, Sparkles, Copy, RefreshCw,
 } from 'lucide-react';
 import { AdminUser, DashboardStats, AppItem, Category, SiteSettings, DownloadLink } from '../types.js';
 import {
@@ -9,6 +9,7 @@ import {
   adminDeleteApp, fetchCategories, fetchSettings, adminUpdateSettings,
   adminUploadFile, adminGetUploadCloudStatus, CloudSyncStatus,
   formatBytesDisplay, adminGetTelegramBotStatus, adminRestartTelegramBot, TelegramBotStatus,
+  adminGetGptConfig, adminGenerateGptToken, adminRevokeGptToken, GptConfig,
 } from '../lib/api.js';
 
 interface AdminViewProps {
@@ -18,7 +19,7 @@ interface AdminViewProps {
 
 export const AdminView: React.FC<AdminViewProps> = ({ onNavigateHome, onSelectApp }) => {
   const [adminUser, setAdminUser] = useState<AdminUser | null>(null);
-  const [activeTab, setActiveTab] = useState<'dashboard' | 'apps' | 'telegram-bot' | 'settings'>('dashboard');
+  const [activeTab, setActiveTab] = useState<'dashboard' | 'apps' | 'telegram-bot' | 'chatgpt' | 'settings'>('dashboard');
   const [loginUsername, setLoginUsername] = useState('admin');
   const [loginPassword, setLoginPassword] = useState('admin123456');
   const [showLoginPassword, setShowLoginPassword] = useState(false);
@@ -46,6 +47,9 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigateHome, onSelectAp
   const [telegramApiIdInput, setTelegramApiIdInput] = useState('');
   const [telegramApiHashInput, setTelegramApiHashInput] = useState('');
   const [botLoading, setBotLoading] = useState(false);
+  const [gptConfig, setGptConfig] = useState<GptConfig | null>(null);
+  const [gptLoading, setGptLoading] = useState(false);
+  const [showGptToken, setShowGptToken] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<{ type: string; id: string; title: string } | null>(null);
   const [deleteLoading, setDeleteLoading] = useState(false);
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
@@ -113,6 +117,7 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigateHome, onSelectAp
       setTelegramApiIdInput(setsData.telegramApiId || '');
       setTelegramApiHashInput(setsData.telegramApiHash || '');
       adminGetTelegramBotStatus().then(setBotStatus).catch(() => {});
+      adminGetGptConfig().then(setGptConfig).catch(() => {});
     } catch (err) {
       console.error(err);
     } finally {
@@ -332,6 +337,7 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigateHome, onSelectAp
     { id: 'dashboard' as const, label: 'Dashboard', Icon: LayoutDashboard },
     { id: 'apps' as const, label: 'Apps', Icon: Grid },
     { id: 'telegram-bot' as const, label: 'Bot', Icon: Bot },
+    { id: 'chatgpt' as const, label: 'ChatGPT', Icon: Sparkles },
     { id: 'settings' as const, label: 'Settings', Icon: Settings },
   ];
 
@@ -478,6 +484,170 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigateHome, onSelectAp
             <p className="text-xs text-slate-500">
               Admin ID <strong>5566977478</strong> locked by default. Add API ID + API Hash (or set TELEGRAM_BOT_TOKEN, TELEGRAM_API_ID, TELEGRAM_API_HASH in server env) so the bot auto-downloads APKs up to 2 GB+ directly onto your website!
             </p>
+          </div>
+        )}
+
+        {activeTab === 'chatgpt' && (
+          <div className="space-y-4">
+            <h2 className="text-xl font-black text-slate-900">ChatGPT Auto-Publisher</h2>
+            <p className="text-xs text-slate-600 bg-white p-3.5 rounded-2xl border border-slate-200 leading-relaxed">
+              Connect a <strong>Custom GPT (ChatGPT Plus → Explore GPTs → Create → Actions)</strong> so you can send an APK file (up to 512 MB) or app details in ChatGPT, and ChatGPT will automatically generate the title, developer, version, features, and description and publish it to your site + Telegram Cloud.
+              <br />
+              <span className="text-amber-700 font-semibold">Note:</span> For APKs larger than 512 MB (up to 3 GB), upload directly in Admin → Apps or via Telegram Bot.
+            </p>
+
+            <div className="bg-white p-4 rounded-2xl border border-slate-200 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-sm font-bold text-slate-800">1. ChatGPT API Token (Bearer Auth)</span>
+                <span className={`text-[11px] font-bold px-2 py-0.5 rounded-full ${gptConfig?.configured ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-500'}`}>
+                  {gptConfig?.configured ? 'Active' : 'Not Generated'}
+                </span>
+              </div>
+
+              {gptConfig?.token && (
+                <div className="flex items-center gap-2">
+                  <input
+                    readOnly
+                    type={showGptToken ? 'text' : 'password'}
+                    value={gptConfig.token}
+                    className="flex-1 p-2.5 rounded-xl border border-slate-200 bg-slate-50 font-mono text-xs"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowGptToken((v) => !v)}
+                    className="p-2.5 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-100 cursor-pointer"
+                    title="Show/Hide Token"
+                  >
+                    {showGptToken ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigator.clipboard.writeText(gptConfig.token);
+                      showToast('API Token copied!');
+                    }}
+                    className="px-3 py-2.5 rounded-xl bg-slate-900 text-white text-xs font-bold flex items-center gap-1 cursor-pointer"
+                  >
+                    <Copy className="w-3.5 h-3.5" /> Copy
+                  </button>
+                </div>
+              )}
+
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  disabled={gptLoading}
+                  onClick={async () => {
+                    setGptLoading(true);
+                    try {
+                      await adminGenerateGptToken();
+                      const fresh = await adminGetGptConfig();
+                      setGptConfig(fresh);
+                      setShowGptToken(true);
+                      showToast('New ChatGPT API Token generated!');
+                    } catch (err: any) {
+                      showToast(err.message || 'Failed to generate token', 'error');
+                    } finally {
+                      setGptLoading(false);
+                    }
+                  }}
+                  className="px-4 py-2.5 rounded-xl bg-emerald-600 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  {gptConfig?.configured ? 'Regenerate Token' : 'Generate API Token'}
+                </button>
+                {gptConfig?.configured && (
+                  <button
+                    type="button"
+                    disabled={gptLoading}
+                    onClick={async () => {
+                      setGptLoading(true);
+                      try {
+                        await adminRevokeGptToken();
+                        const fresh = await adminGetGptConfig();
+                        setGptConfig(fresh);
+                        showToast('Token revoked');
+                      } catch (err: any) {
+                        showToast(err.message || 'Failed', 'error');
+                      } finally {
+                        setGptLoading(false);
+                      }
+                    }}
+                    className="px-4 py-2.5 rounded-xl border border-rose-200 text-rose-600 text-xs font-bold cursor-pointer"
+                  >
+                    Revoke Token
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="bg-white p-4 rounded-2xl border border-slate-200 space-y-2">
+              <div className="text-sm font-bold text-slate-800">2. Custom GPT Action Schema URL (Import from URL)</div>
+              <div className="flex gap-2">
+                <input
+                  readOnly
+                  value={gptConfig?.openApiUrl || `${window.location.origin}/api/gpt/openapi.json`}
+                  className="flex-1 p-2.5 rounded-xl border border-slate-200 bg-slate-50 font-mono text-xs"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    const url = gptConfig?.openApiUrl || `${window.location.origin}/api/gpt/openapi.json`;
+                    navigator.clipboard.writeText(url);
+                    showToast('OpenAPI URL copied!');
+                  }}
+                  className="px-3 py-2.5 rounded-xl bg-slate-900 text-white text-xs font-bold flex items-center gap-1 cursor-pointer"
+                >
+                  <Copy className="w-3.5 h-3.5" /> Copy
+                </button>
+              </div>
+              <p className="text-[11px] text-slate-500">
+                ChatGPT → Create GPT → Configure → <strong>Actions → Create new action → Import from URL</strong> → paste this URL, then set <strong>Authentication: API Key (Bearer)</strong> and paste your Token above.
+              </p>
+            </div>
+
+            {(() => {
+              const siteName = siteSettings?.siteName || 'AshApk';
+              const gptPrompt = `You are the official publisher assistant for ${siteName} Android APK Store.
+When the user sends an APK/XAPK/ZIP file (uploaded in chat) or gives an app name/download link:
+1. Call listCategories first to get exact valid category names on ${siteName}.
+2. Extract or infer accurate metadata:
+   - title (clean app/game name)
+   - developer (official studio or publisher)
+   - category (exact match from listCategories)
+   - type ("game" or "app")
+   - version (e.g. "v1.2.3")
+   - minAndroid (e.g. "Android 7.0+")
+   - packageName (e.g. "com.studio.app")
+   - isMod & modFeatures (if modded/unlocked, list key features clearly; otherwise isMod: false)
+   - shortDescription (under 155 characters, clean SEO summary)
+   - description (well-structured markdown overview + key features)
+3. Call publishApp immediately, passing all uploaded files from the user's message inside openaiFileIdRefs so the server ingests the APK/images and backs them up to Telegram Cloud.
+4. Reply with the published pageUrl, title, version, and if a jobId is returned, offer to check getPublishStatus for cloud backup confirmation.`;
+              return (
+                <div className="bg-white p-4 rounded-2xl border border-slate-200 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-sm font-bold text-slate-800">3. Ready-to-Paste ChatGPT Instructions (Prompt)</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        navigator.clipboard.writeText(gptPrompt);
+                        showToast('ChatGPT Prompt copied!');
+                      }}
+                      className="px-3 py-1.5 rounded-xl bg-emerald-600 text-white text-xs font-bold flex items-center gap-1 cursor-pointer"
+                    >
+                      <Copy className="w-3.5 h-3.5" /> Copy Prompt
+                    </button>
+                  </div>
+                  <textarea
+                    readOnly
+                    rows={10}
+                    value={gptPrompt}
+                    className="w-full p-3 rounded-xl border border-slate-200 bg-slate-50 font-mono text-xs text-slate-700"
+                  />
+                </div>
+              );
+            })()}
           </div>
         )}
 

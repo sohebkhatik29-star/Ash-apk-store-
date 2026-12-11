@@ -108,6 +108,7 @@ export interface SiteSettings {
   telegramMtprotoSession?: string;
   gofileToken?: string;
   telegramStorageChannelId?: string;
+  gptApiToken?: string;
   contactEmail: string;
   downloadTimerSeconds: number;
   noticeText: string;

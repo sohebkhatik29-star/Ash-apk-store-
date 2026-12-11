@@ -521,3 +521,35 @@ export async function adminRestartTelegramBot(): Promise<TelegramBotStatus & { s
   return res.json();
 }
 
+export interface GptConfig {
+  configured: boolean;
+  token: string;
+  openApiUrl: string;
+  siteOrigin: string;
+}
+
+export async function adminGetGptConfig(): Promise<GptConfig> {
+  const res = await fetch(`${API_BASE}/admin/gpt-config`, {
+    headers: getAdminAuthHeader(),
+  });
+  if (!res.ok) throw new Error('Failed to load ChatGPT config');
+  return res.json();
+}
+
+export async function adminGenerateGptToken(): Promise<{ token: string }> {
+  const res = await fetch(`${API_BASE}/admin/gpt-token/generate`, {
+    method: 'POST',
+    headers: getAdminAuthHeader(),
+  });
+  if (!res.ok) throw new Error('Failed to generate ChatGPT API token');
+  return res.json();
+}
+
+export async function adminRevokeGptToken(): Promise<void> {
+  const res = await fetch(`${API_BASE}/admin/gpt-token`, {
+    method: 'DELETE',
+    headers: getAdminAuthHeader(),
+  });
+  if (!res.ok) throw new Error('Failed to revoke ChatGPT API token');
+}
+
