@@ -53,6 +53,8 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigateHome, onSelectAp
   const [showGptToken, setShowGptToken] = useState(false);
   const [aiSeoPrompt, setAiSeoPrompt] = useState('');
   const [aiSeoLoading, setAiSeoLoading] = useState(false);
+  const [upgradingAppSeoId, setUpgradingAppSeoId] = useState<string | null>(null);
+  const [batchSeoProgress, setBatchSeoProgress] = useState<string>('');
   const [deleteTarget, setDeleteTarget] = useState<{ type: string; id: string; title: string } | null>(null);
   const [deleteLoading, setDeleteLoading] = useState(false);
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
@@ -217,6 +219,79 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigateHome, onSelectAp
     }
   };
 
+  const handleQuickSeoUpgradeApp = async (app: AppItem) => {
+    setUpgradingAppSeoId(app.id);
+    try {
+      const res = await adminGenerateAppSeo({
+        prompt: `${app.title} ${app.isMod ? 'mod apk' : 'apk'} download for android`,
+        title: app.title,
+        developer: app.developer,
+        category: app.category,
+        type: app.type,
+        version: app.version,
+        size: app.size,
+        minAndroid: app.minAndroid,
+        modFeatures: app.modFeatures,
+      });
+      const updated = await adminUpdateApp(app.id, {
+        shortDescription: res.shortDescription,
+        description: res.description,
+        seoTitle: res.seoTitle,
+        seoDescription: res.seoDescription,
+        seoTitles: res.seoTitles,
+        seoKeywords: res.seoKeywords,
+        hashtags: res.hashtags,
+      });
+      setAppsList((prev) => prev.map((a) => (a.id === app.id ? updated : a)));
+      showToast(`"${app.title}" AI SEO upgraded (${res.seoTitles.length} titles)!`);
+    } catch (err: any) {
+      showToast(err.message || 'AI SEO upgrade failed', 'error');
+    } finally {
+      setUpgradingAppSeoId(null);
+    }
+  };
+
+  const handleBatchSeoMissingApps = async () => {
+    const targets = appsList.filter((a) => !a.seoTitle || !a.seoTitles || a.seoTitles.length === 0);
+    if (targets.length === 0) {
+      showToast('Sab apps par pehle se AI SEO laga hua hai!');
+      return;
+    }
+    let done = 0;
+    try {
+      for (const app of targets) {
+        done += 1;
+        setBatchSeoProgress(`AI SEO ${done}/${targets.length}: ${app.title}...`);
+        const res = await adminGenerateAppSeo({
+          prompt: `${app.title} ${app.isMod ? 'mod apk' : 'apk'} download for android`,
+          title: app.title,
+          developer: app.developer,
+          category: app.category,
+          type: app.type,
+          version: app.version,
+          size: app.size,
+          minAndroid: app.minAndroid,
+          modFeatures: app.modFeatures,
+        });
+        const updated = await adminUpdateApp(app.id, {
+          shortDescription: res.shortDescription,
+          description: res.description,
+          seoTitle: res.seoTitle,
+          seoDescription: res.seoDescription,
+          seoTitles: res.seoTitles,
+          seoKeywords: res.seoKeywords,
+          hashtags: res.hashtags,
+        });
+        setAppsList((prev) => prev.map((a) => (a.id === app.id ? updated : a)));
+      }
+      showToast(`${targets.length} apps par AI SEO complete!`);
+    } catch (err: any) {
+      showToast(err.message || 'Batch AI SEO stopped', 'error');
+    } finally {
+      setBatchSeoProgress('');
+    }
+  };
+
   const handleSaveApp = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingApp || !editingApp.title || !editingApp.developer) {
@@ -264,11 +339,29 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigateHome, onSelectAp
             : `Uploading ${file.name} (${percent}% • ${formatBytesDisplay(loaded)} / ${formatBytesDisplay(total)}${speedText})`
         );
       });
-      const currentLinks = [...(editingApp.downloadLinks || [])];
-      if (currentLinks[linkIndex]) {
-        currentLinks[linkIndex] = { ...currentLinks[linkIndex], url: res.url, size: res.size };
-      }
-      setEditingApp({ ...editingApp, size: res.size, downloadLinks: currentLinks });
+      const baseName = file.name.replace(/\.(apk|xapk|apks|zip|obb)$/i, '');
+      const verMatch = baseName.match(/v?(\d+\.\d+(?:\.\d+)?)/i);
+      const parsedVersion = verMatch ? (verMatch[0].toLowerCase().startsWith('v') ? verMatch[0] : `v${verMatch[0]}`) : '';
+      const parsedTitle = baseName
+        .replace(/[-_]/g, ' ')
+        .replace(/\b(mod|unlocked|apk|xapk|premium|pro|vip|mega|menu|final|beta|patched|sign|v\d+[\d.]*)\b/gi, '')
+        .replace(/\s+/g, ' ')
+        .trim();
+
+      setEditingApp((prev) => {
+        if (!prev) return prev;
+        const currentLinks = [...(prev.downloadLinks || [])];
+        if (currentLinks[linkIndex]) {
+          currentLinks[linkIndex] = { ...currentLinks[linkIndex], url: res.url, size: res.size };
+        }
+        return {
+          ...prev,
+          title: prev.title?.trim() ? prev.title : parsedTitle || prev.title,
+          version: (!prev.version || prev.version === 'v1.0.0') && parsedVersion ? parsedVersion : prev.version,
+          size: res.size,
+          downloadLinks: currentLinks,
+        };
+      });
       setApkUploadStatus(`Uploaded: ${res.originalName} (${res.size})`);
       setCloudSyncInfo({
         filename: res.filename,
@@ -453,12 +546,25 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigateHome, onSelectAp
           <div className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-xl font-black text-slate-900">Apps ({appsList.length})</h2>
-              <button onClick={handleOpenCreateApp} className="flex items-center gap-1.5 px-4 py-2.5 bg-emerald-600 text-white font-bold rounded-xl text-sm cursor-pointer"><Plus className="w-4 h-4" /> Add App</button>
+              <div className="flex flex-wrap items-center gap-2">
+                {appsList.some((a) => !a.seoTitle || !a.seoTitles || a.seoTitles.length === 0) && (
+                  <button
+                    type="button"
+                    disabled={Boolean(batchSeoProgress)}
+                    onClick={handleBatchSeoMissingApps}
+                    className="flex items-center gap-1.5 px-3 py-2.5 bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white font-bold rounded-xl text-xs cursor-pointer"
+                  >
+                    {batchSeoProgress ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5 text-emerald-400" />}
+                    {batchSeoProgress || 'AI SEO All'}
+                  </button>
+                )}
+                <button onClick={handleOpenCreateApp} className="flex items-center gap-1.5 px-4 py-2.5 bg-emerald-600 text-white font-bold rounded-xl text-sm cursor-pointer"><Plus className="w-4 h-4" /> Add App</button>
+              </div>
             </div>
             <input value={appSearch} onChange={(e) => setAppSearch(e.target.value)} placeholder="Search apps..." className="w-full p-3 rounded-xl border border-slate-200 text-sm bg-white" />
             <div className="space-y-2">
               {filteredApps.length === 0 && (
-                <div className="p-8 text-center text-slate-400 text-sm bg-white rounded-2xl border border-slate-200">No apps yet. Tap <strong>Add App</strong> or use Telegram bot.</div>
+                <div className="p-8 text-center text-slate-400 text-sm bg-white rounded-2xl border border-slate-200">No apps yet. Tap <strong>Add App</strong> above.</div>
               )}
               {filteredApps.map((app) => (
                 <div key={app.id} className="p-4 rounded-2xl bg-white border border-slate-200 shadow-sm">
@@ -466,14 +572,33 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigateHome, onSelectAp
                     <div className="min-w-0 flex-1">
                       <div className="font-bold text-slate-900 truncate">{app.title}</div>
                       <div className="text-xs text-slate-400 mt-0.5">{app.version} · {app.developer}</div>
-                      <div className="flex flex-wrap gap-2 mt-2">
+                      <div className="flex flex-wrap gap-1.5 mt-2">
                         <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">{(app.downloads || 0).toLocaleString()} dl</span>
                         <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${app.status === 'published' ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-500'}`}>{app.status}</span>
                         {app.isMod && <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-700">MOD</span>}
+                        {(app.seoTitles?.length || 0) > 0 ? (
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-sky-50 text-sky-700">
+                            AI SEO · {app.seoTitles?.length} titles
+                          </span>
+                        ) : (
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-rose-50 text-rose-600">
+                            No AI SEO
+                          </span>
+                        )}
                       </div>
                     </div>
-                    <div className="flex gap-1 shrink-0">
-                      <button onClick={() => { setIsCreatingApp(false); setApkUploadStatus(''); setCloudSyncInfo(null); setEditingApp({ ...app }); }} className="p-2.5 text-slate-600 hover:bg-slate-100 rounded-xl cursor-pointer"><Edit2 className="w-4 h-4" /></button>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        disabled={upgradingAppSeoId === app.id}
+                        onClick={() => handleQuickSeoUpgradeApp(app)}
+                        title="1-Click AI Generate SEO Titles, Description & Hashtags"
+                        className="px-2.5 py-2 text-emerald-700 bg-emerald-50 hover:bg-emerald-100 rounded-xl text-[11px] font-extrabold flex items-center gap-1 cursor-pointer disabled:opacity-60"
+                      >
+                        {upgradingAppSeoId === app.id ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
+                        <span className="hidden xs:inline sm:inline">AI SEO</span>
+                      </button>
+                      <button onClick={() => { setIsCreatingApp(false); setApkUploadStatus(''); setCloudSyncInfo(null); setAiSeoPrompt(''); setEditingApp({ ...app }); }} className="p-2.5 text-slate-600 hover:bg-slate-100 rounded-xl cursor-pointer"><Edit2 className="w-4 h-4" /></button>
                       <button onClick={() => setDeleteTarget({ type: 'app', id: app.id, title: app.title })} className="p-2.5 text-rose-600 hover:bg-rose-50 rounded-xl cursor-pointer"><Trash2 className="w-4 h-4" /></button>
                     </div>
                   </div>
@@ -906,6 +1031,19 @@ When the user sends an APK/XAPK/ZIP file (uploaded in chat) or gives an app name
                 ))}
               </div>
               <label className="inline-block px-3 py-2 bg-slate-100 rounded-xl text-xs font-bold cursor-pointer">{uploadingScreenshot ? 'Uploading...' : '+ Add from Gallery'}<input type="file" accept="image/*" className="hidden" onChange={handleUploadScreenshot} /></label>
+            </div>
+
+            <div className="flex items-center justify-between gap-2 pt-1">
+              <span className="text-xs font-extrabold text-slate-700">Description &amp; SEO Content</span>
+              <button
+                type="button"
+                disabled={aiSeoLoading}
+                onClick={handleAiGenerateSeo}
+                className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+              >
+                {aiSeoLoading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
+                {aiSeoLoading ? 'AI Writing...' : 'Auto-Fill Description, 50 SEO Titles & Hashtags'}
+              </button>
             </div>
 
             <div>
