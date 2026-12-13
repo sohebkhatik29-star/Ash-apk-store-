@@ -95,13 +95,20 @@ export const AppDetailView: React.FC<AppDetailViewProps> = ({ slug, onNavigate, 
         const firstFeature = data.app.isMod && data.app.modFeatures
           ? ` (${data.app.modFeatures.split(',')[0].trim()})`
           : '';
-        const seoTitle = `${data.app.title} ${modTag} ${data.app.version}${firstFeature} Download - ${siteName}`;
-        const rawDesc = data.app.shortDescription || data.app.description || '';
+        const defaultSeoTitle = `${data.app.title} ${modTag} ${data.app.version}${firstFeature} Download - ${siteName}`;
+        const seoTitle = data.app.seoTitle?.trim() ? data.app.seoTitle.trim() : defaultSeoTitle;
+        const rawDesc = data.app.seoDescription || data.app.shortDescription || data.app.description || '';
         const cleanDesc = rawDesc.replace(/[#*_`>\[\]]/g, '').replace(/\s+/g, ' ').trim();
-        const seoDesc = (cleanDesc || `Download ${data.app.title} ${data.app.version} ${modTag} safely on ${siteName}.`).slice(0, 158);
+        const seoDesc = (cleanDesc || `Download ${data.app.title} ${data.app.version} ${modTag} safely on ${siteName}.`).slice(0, 160);
+        const combinedKeywords = [
+          ...(data.app.seoKeywords || []),
+          ...(data.app.seoTitles || []).slice(0, 15),
+          ...(data.app.hashtags || []).map((h) => h.replace(/^#/, '')),
+        ];
         updateClientSeo({
           title: seoTitle,
           description: seoDesc,
+          keywords: combinedKeywords,
           canonicalPath: `/app/${encodeURIComponent(data.app.slug)}`,
         });
 
@@ -349,6 +356,43 @@ export const AppDetailView: React.FC<AppDetailViewProps> = ({ slug, onNavigate, 
         ))}
         {links.length === 0 && <p className="text-sm text-slate-400">No download links configured.</p>}
       </section>
+
+      {((app.seoTitles && app.seoTitles.length > 0) || (app.hashtags && app.hashtags.length > 0)) && (
+        <section className="rounded-3xl bg-white border border-slate-200 p-5 space-y-3">
+          {app.hashtags && app.hashtags.length > 0 && (
+            <div className="space-y-2">
+              <h3 className="text-xs font-extrabold uppercase tracking-wide text-slate-500">Tags</h3>
+              <div className="flex flex-wrap gap-1.5">
+                {app.hashtags.map((tag, idx) => (
+                  <span
+                    key={idx}
+                    className="text-xs font-semibold px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700"
+                  >
+                    {tag.startsWith('#') ? tag : `#${tag}`}
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {app.seoTitles && app.seoTitles.length > 0 && (
+            <details className="group pt-2 border-t border-slate-100">
+              <summary className="text-xs font-extrabold uppercase tracking-wide text-slate-600 cursor-pointer select-none flex items-center justify-between">
+                <span>Popular Searches &amp; Related Titles ({app.seoTitles.length})</span>
+                <span className="text-emerald-600 text-[11px] font-bold group-open:hidden">Show all</span>
+                <span className="text-slate-400 text-[11px] font-bold hidden group-open:inline">Hide</span>
+              </summary>
+              <ul className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-xs text-slate-600">
+                {app.seoTitles.map((titleItem, idx) => (
+                  <li key={idx} className="px-2.5 py-1.5 rounded-lg bg-slate-50 border border-slate-100">
+                    {titleItem}
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
+        </section>
+      )}
 
       {relatedApps.length > 0 && (
         <section className="space-y-3">

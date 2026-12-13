@@ -10,6 +10,7 @@ import {
   adminUploadFile, adminGetUploadCloudStatus, CloudSyncStatus,
   formatBytesDisplay, adminGetTelegramBotStatus, adminRestartTelegramBot, TelegramBotStatus,
   adminGetGptConfig, adminGenerateGptToken, adminRevokeGptToken, GptConfig,
+  adminGenerateAppSeo,
 } from '../lib/api.js';
 
 interface AdminViewProps {
@@ -50,6 +51,8 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigateHome, onSelectAp
   const [gptConfig, setGptConfig] = useState<GptConfig | null>(null);
   const [gptLoading, setGptLoading] = useState(false);
   const [showGptToken, setShowGptToken] = useState(false);
+  const [aiSeoPrompt, setAiSeoPrompt] = useState('');
+  const [aiSeoLoading, setAiSeoLoading] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<{ type: string; id: string; title: string } | null>(null);
   const [deleteLoading, setDeleteLoading] = useState(false);
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
@@ -148,6 +151,7 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigateHome, onSelectAp
   const handleOpenCreateApp = () => {
     setApkUploadStatus('');
     setCloudSyncInfo(null);
+    setAiSeoPrompt('');
     setIsCreatingApp(true);
     setEditingApp({
       title: '', developer: '', category: categoriesList[0]?.name || 'Arcade',
@@ -160,7 +164,57 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigateHome, onSelectAp
       }],
       changelog: ['Initial verified release'], isEditorChoice: false, isMod: true,
       isOnline: true, isPaidFree: false, shortDescription: '', description: '',
+      seoTitle: '', seoDescription: '', seoTitles: [], seoKeywords: [], hashtags: [],
     });
+  };
+
+  const handleAiGenerateSeo = async () => {
+    if (!editingApp) return;
+    const promptVal = aiSeoPrompt.trim();
+    const titleVal = (editingApp.title || '').trim();
+    if (!promptVal && !titleVal) {
+      showToast('App Title ya AI Search Prompt likho pehle!', 'error');
+      return;
+    }
+    setAiSeoLoading(true);
+    try {
+      const res = await adminGenerateAppSeo({
+        prompt: promptVal || titleVal,
+        title: titleVal,
+        developer: (editingApp.developer || '').trim(),
+        category: editingApp.category,
+        type: editingApp.type,
+        version: editingApp.version,
+        size: editingApp.size,
+        minAndroid: editingApp.minAndroid,
+        modFeatures: editingApp.modFeatures,
+      });
+      setEditingApp((prev) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          title: prev.title?.trim() ? prev.title : res.title,
+          developer: prev.developer?.trim() ? prev.developer : res.developer,
+          category: res.category || prev.category,
+          type: res.type || prev.type,
+          version: prev.version && prev.version !== 'v1.0.0' ? prev.version : res.version,
+          minAndroid: prev.minAndroid || res.minAndroid,
+          packageName: prev.packageName || res.packageName,
+          shortDescription: res.shortDescription,
+          description: res.description,
+          seoTitle: res.seoTitle,
+          seoDescription: res.seoDescription,
+          seoTitles: res.seoTitles,
+          seoKeywords: res.seoKeywords,
+          hashtags: res.hashtags,
+        };
+      });
+      showToast(`AI SEO ready! ${res.seoTitles.length} titles + ${res.hashtags.length} hashtags added.`);
+    } catch (err: any) {
+      showToast(err.message || 'AI SEO generation failed', 'error');
+    } finally {
+      setAiSeoLoading(false);
+    }
   };
 
   const handleSaveApp = async (e: React.FormEvent) => {
@@ -730,6 +784,36 @@ When the user sends an APK/XAPK/ZIP file (uploaded in chat) or gives an app name
               <button type="button" onClick={() => { setEditingApp(null); setIsCreatingApp(false); setCloudSyncInfo(null); }} className="p-2 text-slate-400 hover:bg-slate-100 rounded-xl cursor-pointer text-xl leading-none">✕</button>
             </div>
 
+            <div className="p-3.5 rounded-2xl bg-emerald-50 border border-emerald-200 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-black text-emerald-900 flex items-center gap-1.5">
+                  <Sparkles className="w-4 h-4 text-emerald-600" />
+                  AI Auto-SEO & Description (USA / Global Search)
+                </span>
+                <span className="text-[10px] font-bold text-emerald-700">Gemini AI</span>
+              </div>
+              <div className="flex flex-col sm:flex-row gap-2">
+                <input
+                  value={aiSeoPrompt}
+                  onChange={(e) => setAiSeoPrompt(e.target.value)}
+                  placeholder="e.g. Kuku TV MOD APK download for Android premium"
+                  className="flex-1 p-2.5 rounded-xl border border-emerald-200 bg-white text-xs"
+                />
+                <button
+                  type="button"
+                  disabled={aiSeoLoading}
+                  onClick={handleAiGenerateSeo}
+                  className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
+                >
+                  {aiSeoLoading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
+                  {aiSeoLoading ? 'Generating SEO...' : 'AI Generate SEO & Desc'}
+                </button>
+              </div>
+              <p className="text-[11px] text-emerald-800">
+                App details ya prompt dalo — AI aapka MOD info preserve karke USA/Global SEO Title, 50+ search titles, meta description, full overview aur hashtags khud bhar dega.
+              </p>
+            </div>
+
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="block font-bold text-sm mb-1 text-slate-700">Title *</label>
@@ -832,6 +916,94 @@ When the user sends an APK/XAPK/ZIP file (uploaded in chat) or gives an app name
             <div>
               <label className="block font-bold text-sm mb-1 text-slate-700">Description</label>
               <textarea value={editingApp.description || ''} onChange={(e) => setEditingApp({ ...editingApp, description: e.target.value })} rows={4} className="w-full p-3 rounded-xl border border-slate-200 text-sm" />
+            </div>
+
+            <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <h4 className="text-sm font-black text-slate-900">SEO Settings (USA &amp; Global Rank)</h4>
+                <span className="text-[11px] font-bold text-emerald-700 bg-emerald-100 px-2 py-0.5 rounded-full">
+                  {(editingApp.seoTitles || []).length} SEO Titles · {(editingApp.hashtags || []).length} Hashtags
+                </span>
+              </div>
+
+              <div>
+                <div className="flex justify-between text-xs font-bold text-slate-700 mb-1">
+                  <span>SEO Title (Google Search Headline)</span>
+                  <span className="text-slate-400">{(editingApp.seoTitle || '').length}/75</span>
+                </div>
+                <input
+                  value={editingApp.seoTitle || ''}
+                  onChange={(e) => setEditingApp({ ...editingApp, seoTitle: e.target.value })}
+                  placeholder="e.g. Kuku TV MOD APK v3.4.0 Download (Premium Unlocked) - Android"
+                  className="w-full p-2.5 rounded-xl border border-slate-200 bg-white text-sm"
+                />
+              </div>
+
+              <div>
+                <div className="flex justify-between text-xs font-bold text-slate-700 mb-1">
+                  <span>SEO Meta Description</span>
+                  <span className="text-slate-400">{(editingApp.seoDescription || '').length}/160</span>
+                </div>
+                <textarea
+                  value={editingApp.seoDescription || ''}
+                  onChange={(e) => setEditingApp({ ...editingApp, seoDescription: e.target.value })}
+                  rows={2}
+                  placeholder="Download latest verified APK safely for Android..."
+                  className="w-full p-2.5 rounded-xl border border-slate-200 bg-white text-sm"
+                />
+              </div>
+
+              <div>
+                <label className="block font-bold text-xs mb-1 text-slate-700">
+                  SEO Title &amp; Search Query Variations (1 per line — all ways users search)
+                </label>
+                <textarea
+                  value={(editingApp.seoTitles || []).join('\n')}
+                  onChange={(e) =>
+                    setEditingApp({
+                      ...editingApp,
+                      seoTitles: e.target.value.split(/\r?\n/),
+                    })
+                  }
+                  rows={5}
+                  placeholder="Kuku TV MOD APK Download for Android&#10;Download Kuku TV Premium Unlocked Latest Version USA..."
+                  className="w-full p-2.5 rounded-xl border border-slate-200 bg-white text-xs font-mono"
+                />
+              </div>
+
+              <div>
+                <label className="block font-bold text-xs mb-1 text-slate-700">
+                  Hashtags (space or comma separated)
+                </label>
+                <input
+                  value={(editingApp.hashtags || []).join(' ')}
+                  onChange={(e) =>
+                    setEditingApp({
+                      ...editingApp,
+                      hashtags: e.target.value.split(/[\s,]+/).filter(Boolean),
+                    })
+                  }
+                  placeholder="#KukuTVModAPK #AndroidAPK #FreeDownload #USAAndroid"
+                  className="w-full p-2.5 rounded-xl border border-slate-200 bg-white text-xs font-mono"
+                />
+              </div>
+
+              <div>
+                <label className="block font-bold text-xs mb-1 text-slate-700">
+                  SEO Keywords (comma separated)
+                </label>
+                <input
+                  value={(editingApp.seoKeywords || []).join(', ')}
+                  onChange={(e) =>
+                    setEditingApp({
+                      ...editingApp,
+                      seoKeywords: e.target.value.split(',').map((s) => s.trim()).filter(Boolean),
+                    })
+                  }
+                  placeholder="kuku tv mod apk, download kuku tv android, kuku tv latest apk usa"
+                  className="w-full p-2.5 rounded-xl border border-slate-200 bg-white text-xs"
+                />
+              </div>
             </div>
 
             <div>

@@ -17,6 +17,7 @@ import {
   resolveTelegramBotToken,
 } from './telegramBackup.js';
 import { AppItem, AppType, DownloadLink } from '../src/types.js';
+import { generateAppSeoWithGemini, AiSeoResult } from './aiSeo.js';
 
 const TELEGRAM_BOT_MAX_DOWNLOAD = 20 * 1024 * 1024;
 const DEFAULT_ADMIN_TELEGRAM_ID = '5566977478';
@@ -69,9 +70,15 @@ interface UploadWizardSession {
   screenshotTimer?: NodeJS.Timeout;
   shortDescription: string;
   description: string;
+  seoTitle: string;
+  seoDescription: string;
+  seoTitles: string[];
+  seoKeywords: string[];
+  hashtags: string[];
 }
 
 const userSessions = new Map<number, UploadWizardSession>();
+const lastAiDrafts = new Map<number, AiSeoResult>();
 let botInstance: any = null;
 let currentBotToken: string | null = null;
 let botMeta: { username?: string; firstName?: string; botId?: number } = {};
@@ -934,15 +941,21 @@ function promptNextStep(bot: any, chatId: number, session: UploadWizardSession) 
       );
 
     case 'DESCRIPTION':
-      return bot.sendMessage(chatId, `📝 *Step 8/12: Description*\nApp ke baare me details likhein:`, {
-        parse_mode: 'Markdown',
-        reply_markup: {
-          inline_keyboard: [
-            [{ text: '⏭️ Skip (Auto Generate)', callback_data: 'skip_step' }],
-            [{ text: '❌ Cancel', callback_data: 'cancel_upload' }],
-          ],
-        },
-      });
+      return bot.sendMessage(
+        chatId,
+        `📝 *Step 8/12: AI SEO, Titles & Description*\n` +
+          `Apna description likh kar bhejein, ya niche *🤖 AI Generate* button dabayein — AI aapke *${session.title}* aur MOD features ke hisab se **USA/Global SEO Title, 50+ Search Variations, Hashtags aur Full Description** bana dega:`,
+        {
+          parse_mode: 'Markdown',
+          reply_markup: {
+            inline_keyboard: [
+              [{ text: '🤖 AI Generate Full SEO + Desc + Hashtags', callback_data: 'ai_generate_seo' }],
+              [{ text: '⏭️ Skip (Basic)', callback_data: 'skip_step' }],
+              [{ text: '❌ Cancel', callback_data: 'cancel_upload' }],
+            ],
+          },
+        }
+      );
 
     case 'ICON':
       return bot.sendMessage(
@@ -1044,6 +1057,8 @@ function showConfirmationReview(bot: any, chatId: number, session: UploadWizardS
     `🏷️ *Version:* ${session.version} | 📦 *Size:* ${session.fileSizeStr}`,
     `🤖 *Min OS:* ${session.minAndroid}`,
     `⚡ *MOD:* ${session.modFeatures || 'Official'}`,
+    `🔍 *SEO Title:* ${session.seoTitle ? '✅ ' + session.seoTitle.slice(0, 60) : '⚠️ Default'}`,
+    `🏷️ *SEO Variations:* ${session.seoTitles.length} titles | #️⃣ *Hashtags:* ${session.hashtags.length}`,
     `🖼️ *Icon:* ${session.icon ? '✅ Added' : '❌ None'} | 🎨 *Banner:* ${session.banner ? '✅ Added' : '❌ None'}`,
     `📸 *Screenshots:* ${session.screenshots.length}`,
     `🌐 *Website File:* ${session.localUploadUrl ? '✅ Uploaded on Website' : session.externalUrl || '—'}`,
@@ -1076,10 +1091,161 @@ function setupBotHandlers(bot: any, botToken: string) {
         `🔒 Admin ID Verified: \`${msg.from.id}\`\n` +
         `⚡ Auto Large File (2GB+): ${creds ? '✅ MTProto Active' : '⚠️ Standard 20MB (Add API ID/Hash in Admin → Bot for >20MB)'}\n\n` +
         `📤 *Kaise use karein:*\n` +
-        `Seedha koi bhi *.apk / .xapk / .zip* file bhejein ya forward karein — bot pehle APK upload karega aur phir ek-ek karke saari details (Name, Developer, Category, Icon, Banner, Multiple Screenshots) maangega!\n\n` +
-        `Commands: /apps | /backup | /sync_images | /skip | /cancel`,
+        `1) Seedha koi bhi *.apk / .xapk / .zip* file bhejein — bot details maangega aur *Step 8* me 1-click *🤖 AI Generate Full SEO* se USA/Global SEO Title, 50+ search variations, description aur hashtags bana dega!\n` +
+        `2) Ya turant SEO banwane ke liye bhejein: \`/ai kuku tv mod apk download for android\`\n` +
+        `3) Purane app ka SEO upgrade karne ke liye: \`/seo_update App Name\`\n\n` +
+        `Commands: /ai | /seo_update | /apps | /backup | /sync_images | /skip | /cancel`,
       { parse_mode: 'Markdown' }
     );
+  });
+
+  bot.onText(/\/(?:ai|seo)(?:\s+([\s\S]+))?/, async (msg: any, match: any) => {
+    if (!isAuthorizedTelegramUser(msg.from?.id)) {
+      return bot.sendMessage(msg.chat.id, '⛔ Access Denied!');
+    }
+    const chatId = msg.chat.id;
+    const rawPrompt = String(match?.[1] || '').trim();
+    if (!rawPrompt) {
+      return bot.sendMessage(
+        chatId,
+        `🤖 *AI SEO Generator*\n\nExample bhejein:\n\`/ai kuku tv mod apk download for android premium unlocked\`\n\nYa APK upload karte waqt Step 8 me *🤖 AI Generate Full SEO* button dabayein!`,
+        { parse_mode: 'Markdown' }
+      );
+    }
+
+    const waitMsg = await bot.sendMessage(
+      chatId,
+      `🧠 *Gemini AI SEO bana raha hai...*\nQuery: \`${rawPrompt.slice(0, 100)}\``,
+      { parse_mode: 'Markdown' }
+    );
+
+    try {
+      const data = db.getData();
+      const cats = (data.categories || []).map((c) => c.name);
+      const activeSession = userSessions.get(chatId);
+      const seo = await generateAppSeoWithGemini({
+        prompt: rawPrompt,
+        modFeatures: activeSession?.modFeatures || undefined,
+        categoriesList: cats,
+        siteName: data.settings.siteName || 'AshApk',
+      });
+      lastAiDrafts.set(chatId, seo);
+
+      const sampleTitles = seo.seoTitles
+        .slice(0, 8)
+        .map((t, i) => `${i + 1}. ${t}`)
+        .join('\n');
+      const tagsPreview = seo.hashtags.slice(0, 12).join(' ');
+
+      const replyText =
+        `✅ *AI USA/GLOBAL SEO READY!*\n` +
+        `━━━━━━━━━━━━━━━━━━\n` +
+        `📱 *App:* ${seo.title} (${seo.version})\n` +
+        `📂 *Category:* ${seo.category} | 👨‍💻 ${seo.developer}\n\n` +
+        `🎯 *SEO Title:*\n${seo.seoTitle}\n\n` +
+        `📝 *SEO Description:*\n${seo.seoDescription}\n\n` +
+        `🔍 *Top Search Titles (${seo.seoTitles.length} generated):*\n${sampleTitles}\n\n` +
+        `#️⃣ *Hashtags (${seo.hashtags.length}):*\n${tagsPreview}`;
+
+      const keyboard: any[][] = [];
+      if (activeSession) {
+        keyboard.push([{ text: '⚡ Apply AI SEO to Current Upload', callback_data: 'apply_last_ai' }]);
+      }
+      keyboard.push([{ text: '🚀 Save as Website Draft / Publish', callback_data: 'ai_save_draft' }]);
+
+      await safeEditMessage(bot, chatId, waitMsg.message_id, replyText.slice(0, 3900), {
+        parse_mode: 'Markdown',
+        reply_markup: { inline_keyboard: keyboard },
+      });
+    } catch (err: any) {
+      await safeEditMessage(
+        bot,
+        chatId,
+        waitMsg.message_id,
+        `❌ *AI SEO Error:* ${err?.message || 'Failed to generate SEO'}`
+      );
+    }
+  });
+
+  bot.onText(/\/seo_update(?:\s+([\s\S]+))?/, async (msg: any, match: any) => {
+    if (!isAuthorizedTelegramUser(msg.from?.id)) {
+      return bot.sendMessage(msg.chat.id, '⛔ Access Denied!');
+    }
+    const chatId = msg.chat.id;
+    const query = String(match?.[1] || '').trim().toLowerCase();
+    if (!query) {
+      return bot.sendMessage(
+        chatId,
+        'Usage: `/seo_update Kuku TV` — website par maujood app ka SEO, 50+ titles aur hashtags AI se upgrade karega.',
+        { parse_mode: 'Markdown' }
+      );
+    }
+
+    const data = db.getData();
+    const targetApp = data.apps.find(
+      (a) =>
+        a.slug.toLowerCase() === query ||
+        a.title.toLowerCase() === query ||
+        a.title.toLowerCase().includes(query)
+    );
+    if (!targetApp) {
+      return bot.sendMessage(chatId, `❌ Website par "${query}" naam ka koi app nahi mila.`);
+    }
+
+    const waitMsg = await bot.sendMessage(
+      chatId,
+      `🧠 *${targetApp.title}* ke liye USA/Global SEO upgrade ho raha hai...`,
+      { parse_mode: 'Markdown' }
+    );
+
+    try {
+      const seo = await generateAppSeoWithGemini({
+        title: targetApp.title,
+        developer: targetApp.developer,
+        category: targetApp.category,
+        type: targetApp.type,
+        version: targetApp.version,
+        size: targetApp.size,
+        minAndroid: targetApp.minAndroid,
+        modFeatures: targetApp.modFeatures,
+        categoriesList: (data.categories || []).map((c) => c.name),
+        siteName: data.settings.siteName || 'AshApk',
+      });
+
+      targetApp.seoTitle = seo.seoTitle;
+      targetApp.seoDescription = seo.seoDescription;
+      targetApp.shortDescription = seo.shortDescription;
+      targetApp.description = seo.description;
+      targetApp.seoTitles = seo.seoTitles;
+      targetApp.seoKeywords = seo.seoKeywords;
+      targetApp.hashtags = seo.hashtags;
+      targetApp.updatedAt = new Date().toISOString();
+
+      await db.saveAndSync();
+      db.logActivity('AI_SEO_UPDATE', `AI SEO upgraded via Telegram: ${targetApp.title}`, `tg:${msg.from?.id}`);
+
+      const appPageUrl = `${getSiteOrigin()}/app/${encodeURIComponent(targetApp.slug)}`;
+      await safeEditMessage(
+        bot,
+        chatId,
+        waitMsg.message_id,
+        `✅ *SEO UPGRADED ON WEBSITE!*\n` +
+          `━━━━━━━━━━━━━━━━━━\n` +
+          `📱 *App:* ${targetApp.title}\n` +
+          `🎯 *SEO Title:* ${seo.seoTitle}\n` +
+          `🔍 *Search Variations:* ${seo.seoTitles.length} titles\n` +
+          `#️⃣ *Hashtags:* ${seo.hashtags.length} tags\n` +
+          `🔗 *Link:* ${appPageUrl}`,
+        { parse_mode: 'Markdown', disable_web_page_preview: true }
+      );
+    } catch (err: any) {
+      await safeEditMessage(
+        bot,
+        chatId,
+        waitMsg.message_id,
+        `❌ *AI SEO Error:* ${err?.message || 'Failed to update app SEO'}`
+      );
+    }
   });
 
   bot.onText(/\/backup/, async (msg: any) => {
@@ -1264,6 +1430,11 @@ function setupBotHandlers(bot: any, botToken: string) {
       screenshots: [],
       shortDescription: '',
       description: '',
+      seoTitle: '',
+      seoDescription: '',
+      seoTitles: [],
+      seoKeywords: [],
+      hashtags: [],
     };
     userSessions.set(chatId, session);
 
@@ -1481,12 +1652,159 @@ function setupBotHandlers(bot: any, botToken: string) {
     const session = userSessions.get(chatId);
     await bot.answerCallbackQuery(query.id).catch(() => {});
 
+    if (data === 'ai_save_draft') {
+      const draft = lastAiDrafts.get(chatId);
+      if (!draft) {
+        return bot.sendMessage(chatId, '⚠️ Pehle `/ai App Name` bhejein.', { parse_mode: 'Markdown' });
+      }
+      const slug = slugify(draft.title);
+      const existing = db.getData().apps.find((a) => a.slug === slug);
+      if (existing) {
+        existing.seoTitle = draft.seoTitle;
+        existing.seoDescription = draft.seoDescription;
+        existing.shortDescription = draft.shortDescription;
+        existing.description = draft.description;
+        existing.seoTitles = draft.seoTitles;
+        existing.seoKeywords = draft.seoKeywords;
+        existing.hashtags = draft.hashtags;
+        existing.updatedAt = new Date().toISOString();
+        await db.saveAndSync();
+        return bot.sendMessage(
+          chatId,
+          `✅ Existing app *${existing.title}* par naya AI SEO apply ho gaya!\n🔗 ${getSiteOrigin()}/app/${encodeURIComponent(existing.slug)}`,
+          { parse_mode: 'Markdown', disable_web_page_preview: true }
+        );
+      }
+      const draftApp: AppItem = {
+        id: `app_${Date.now()}_${crypto.randomBytes(2).toString('hex')}`,
+        title: draft.title,
+        slug,
+        developer: draft.developer,
+        category: draft.category,
+        type: draft.type,
+        version: draft.version,
+        size: 'Pending APK',
+        minAndroid: draft.minAndroid,
+        packageName: draft.packageName,
+        rating: 4.8,
+        totalRatings: 1,
+        views: 0,
+        downloads: 0,
+        isEditorChoice: false,
+        isMod: true,
+        isOnline: true,
+        modFeatures: '',
+        icon: '',
+        banner: '',
+        screenshots: [],
+        shortDescription: draft.shortDescription,
+        description: draft.description,
+        changelog: [`Added ${draft.version}`],
+        downloadLinks: [],
+        status: 'draft',
+        featured: false,
+        seoTitle: draft.seoTitle,
+        seoDescription: draft.seoDescription,
+        seoTitles: draft.seoTitles,
+        seoKeywords: draft.seoKeywords,
+        hashtags: draft.hashtags,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      };
+      db.getData().apps.unshift(draftApp);
+      await db.saveAndSync();
+      return bot.sendMessage(
+        chatId,
+        `📝 *Draft Saved on Website!* (${draftApp.title})\nAdmin Panel → Apps me APK & Icon add karke Publish kar sakte hain, ya seedha yahan APK file bhej dein!`,
+        { parse_mode: 'Markdown' }
+      );
+    }
+
+    if (data === 'apply_last_ai' && session) {
+      const draft = lastAiDrafts.get(chatId);
+      if (!draft) {
+        return bot.sendMessage(chatId, '⚠️ Koi AI draft nahi mila.');
+      }
+      session.title = draft.title;
+      session.developer = draft.developer;
+      session.category = draft.category;
+      session.type = draft.type;
+      session.version = draft.version;
+      session.minAndroid = draft.minAndroid;
+      session.seoTitle = draft.seoTitle;
+      session.seoDescription = draft.seoDescription;
+      session.shortDescription = draft.shortDescription;
+      session.description = draft.description;
+      session.seoTitles = draft.seoTitles;
+      session.seoKeywords = draft.seoKeywords;
+      session.hashtags = draft.hashtags;
+      session.step = 'ICON';
+      await bot.sendMessage(
+        chatId,
+        `✅ *AI SEO Applied!* (${draft.seoTitles.length} search titles + ${draft.hashtags.length} hashtags)\nAb App ka Icon photo bhejein 👇`,
+        { parse_mode: 'Markdown' }
+      );
+      return promptNextStep(bot, chatId, session);
+    }
+
     if (data === 'cancel_upload') {
       userSessions.delete(chatId);
       return bot.sendMessage(chatId, '❌ Upload cancelled.');
     }
 
     if (!session) return;
+
+    if (data === 'ai_generate_seo') {
+      const waitMsg = await bot.sendMessage(
+        chatId,
+        `🧠 *Gemini AI* "${session.title}" ke liye USA/Global SEO Title, 50+ Search Variations, Description aur Hashtags bana raha hai...`,
+        { parse_mode: 'Markdown' }
+      );
+      try {
+        const siteData = db.getData();
+        const seo = await generateAppSeoWithGemini({
+          title: session.title,
+          developer: session.developer,
+          category: session.category,
+          type: session.type,
+          version: session.version,
+          size: session.fileSizeStr,
+          minAndroid: session.minAndroid,
+          modFeatures: session.modFeatures,
+          categoriesList: (siteData.categories || []).map((c) => c.name),
+          siteName: siteData.settings.siteName || 'AshApk',
+        });
+        session.seoTitle = seo.seoTitle;
+        session.seoDescription = seo.seoDescription;
+        session.shortDescription = seo.shortDescription;
+        session.description = seo.description;
+        session.seoTitles = seo.seoTitles;
+        session.seoKeywords = seo.seoKeywords;
+        session.hashtags = seo.hashtags;
+
+        await safeEditMessage(
+          bot,
+          chatId,
+          waitMsg.message_id,
+          `✅ *AI SEO GENERATED!*\n` +
+            `🎯 *Title:* ${seo.seoTitle}\n` +
+            `📝 *Meta:* ${seo.seoDescription}\n` +
+            `🔍 *Search Titles:* ${seo.seoTitles.length} variations\n` +
+            `#️⃣ *Hashtags:* ${seo.hashtags.slice(0, 8).join(' ')} ...`,
+          { parse_mode: 'Markdown' }
+        );
+        session.step = 'ICON';
+        return promptNextStep(bot, chatId, session);
+      } catch (err: any) {
+        await safeEditMessage(
+          bot,
+          chatId,
+          waitMsg.message_id,
+          `❌ *AI Error:* ${err?.message || 'Could not generate SEO'}\n\nAap manually description type kar sakte hain ya Skip dabayein.`
+        );
+        return;
+      }
+    }
 
     if (data === 'skip_step') {
       return handleStepSkip(bot, chatId, session);
@@ -1677,6 +1995,11 @@ async function publishAppToWebsite(bot: any, chatId: number, session: UploadWiza
       downloadLinks: links,
       status: session.status,
       featured: true,
+      seoTitle: session.seoTitle || undefined,
+      seoDescription: session.seoDescription || undefined,
+      seoTitles: session.seoTitles.length > 0 ? session.seoTitles : undefined,
+      seoKeywords: session.seoKeywords.length > 0 ? session.seoKeywords : undefined,
+      hashtags: session.hashtags.length > 0 ? session.hashtags : undefined,
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     };
@@ -1691,7 +2014,7 @@ async function publishAppToWebsite(bot: any, chatId: number, session: UploadWiza
     const appPageUrl = `${getSiteOrigin()}/app/${newApp.slug}`;
     bot.sendMessage(
       chatId,
-      `🎉 *LIVE ON WEBSITE!*\n━━━━━━━━━━━━━━━━━━\n📱 *App:* ${newApp.title}\n👨‍💻 *Developer:* ${newApp.developer}\n📂 *Category:* ${newApp.category}\n📦 *Size:* ${newApp.size}\n📸 *Screenshots:* ${newApp.screenshots.length}\n🔗 *Link:* ${appPageUrl}`,
+      `🎉 *LIVE ON WEBSITE!*\n━━━━━━━━━━━━━━━━━━\n📱 *App:* ${newApp.title}\n👨‍💻 *Developer:* ${newApp.developer}\n📂 *Category:* ${newApp.category}\n📦 *Size:* ${newApp.size}\n📸 *Screenshots:* ${newApp.screenshots.length}\n🔍 *SEO Titles:* ${newApp.seoTitles?.length || 0} | #️⃣ *Hashtags:* ${newApp.hashtags?.length || 0}\n🔗 *Link:* ${appPageUrl}`,
       {
         parse_mode: 'Markdown',
         disable_web_page_preview: true,

@@ -557,6 +557,18 @@ export function setupGptRoutes(app: Express, uploadsDir: string) {
     const existingIndex = updateExisting ? data.apps.findIndex((a) => a.slug === slug) : -1;
     const nowIso = new Date().toISOString();
 
+    const seoTitle = typeof raw.seoTitle === 'string' ? raw.seoTitle.trim().slice(0, 120) : undefined;
+    const seoDescription = typeof raw.seoDescription === 'string' ? raw.seoDescription.trim().slice(0, 180) : undefined;
+    const seoTitles = Array.isArray(raw.seoTitles)
+      ? raw.seoTitles.map((s: any) => String(s || '').trim()).filter(Boolean).slice(0, 80)
+      : undefined;
+    const seoKeywords = Array.isArray(raw.seoKeywords)
+      ? raw.seoKeywords.map((s: any) => String(s || '').trim()).filter(Boolean).slice(0, 50)
+      : undefined;
+    const hashtags = Array.isArray(raw.hashtags)
+      ? raw.hashtags.map((s: any) => String(s || '').trim()).filter(Boolean).slice(0, 40)
+      : undefined;
+
     let savedApp: AppItem;
     if (existingIndex !== -1) {
       const prev = data.apps[existingIndex];
@@ -581,6 +593,11 @@ export function setupGptRoutes(app: Express, uploadsDir: string) {
         description,
         downloadLinks: downloadLinks.length > 0 ? downloadLinks : prev.downloadLinks,
         status,
+        seoTitle: seoTitle || prev.seoTitle,
+        seoDescription: seoDescription || prev.seoDescription,
+        seoTitles: seoTitles?.length ? seoTitles : prev.seoTitles,
+        seoKeywords: seoKeywords?.length ? seoKeywords : prev.seoKeywords,
+        hashtags: hashtags?.length ? hashtags : prev.hashtags,
         updatedAt: nowIso,
       };
       data.apps[existingIndex] = savedApp;
@@ -614,6 +631,11 @@ export function setupGptRoutes(app: Express, uploadsDir: string) {
         downloadLinks,
         status,
         featured: true,
+        seoTitle,
+        seoDescription,
+        seoTitles,
+        seoKeywords,
+        hashtags,
         createdAt: nowIso,
         updatedAt: nowIso,
       };

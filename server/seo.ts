@@ -101,6 +101,7 @@ export function resolveRequestOrigin(req: Request): string {
 interface ResolvedSeoData {
   title: string;
   description: string;
+  keywords?: string;
   canonicalUrl: string;
   siteName: string;
   ogType: 'website' | 'article';
@@ -115,11 +116,27 @@ function buildAppSeo(appItem: AppItem, origin: string, siteName: string): Resolv
   const firstModFeature =
     appItem.isMod && appItem.modFeatures ? appItem.modFeatures.split(',')[0].trim() : '';
   const featureTag = firstModFeature ? ` (${firstModFeature})` : '';
-  const title = `${appItem.title} ${modTag} ${appItem.version}${featureTag} Download - ${siteName}`;
+  const defaultTitle = `${appItem.title} ${modTag} ${appItem.version}${featureTag} Download - ${siteName}`;
+  const title = (appItem.seoTitle && appItem.seoTitle.trim()) ? appItem.seoTitle.trim() : defaultTitle;
 
-  const cleanSummary = stripMarkdown(appItem.shortDescription || appItem.description || '');
+  const cleanSummary = stripMarkdown(appItem.seoDescription || appItem.shortDescription || appItem.description || '');
   const fallbackSummary = `Download ${appItem.title} ${appItem.version} ${modTag} free and verified on ${siteName}. Size: ${appItem.size}, requires ${appItem.minAndroid}.`;
-  const description = (cleanSummary ? `${cleanSummary} (${appItem.version}, ${appItem.size})` : fallbackSummary).slice(0, 160);
+  const description = (
+    appItem.seoDescription?.trim()
+      ? appItem.seoDescription.trim()
+      : cleanSummary
+        ? `${cleanSummary} (${appItem.version}, ${appItem.size})`
+        : fallbackSummary
+  ).slice(0, 160);
+
+  const combinedKeywords = Array.from(
+    new Set([
+      ...(appItem.seoKeywords || []),
+      ...(appItem.seoTitles || []).slice(0, 15),
+      ...(appItem.hashtags || []).map((h) => h.replace(/^#/, '')),
+    ].map((s) => String(s || '').trim()).filter(Boolean))
+  ).slice(0, 45);
+  const keywordsStr = combinedKeywords.join(', ');
 
   const canonicalUrl = `${origin}/app/${encodeURIComponent(appItem.slug)}`;
   const imageUrl = toAbsoluteUrl(origin, appItem.banner || appItem.icon);
@@ -134,12 +151,14 @@ function buildAppSeo(appItem: AppItem, origin: string, siteName: string): Resolv
     '@type': 'SoftwareApplication',
     name: `${appItem.title}${appItem.isMod ? ' MOD APK' : ' APK'}`,
     operatingSystem: 'ANDROID',
+    inLanguage: 'en-US',
     applicationCategory: appItem.type === 'game' ? 'GameApplication' : 'UtilitiesApplication',
     applicationSubCategory: appItem.category || undefined,
     softwareVersion: appItem.version,
     fileSize: appItem.size,
     url: canonicalUrl,
     description,
+    ...(keywordsStr ? { keywords: keywordsStr } : {}),
     author: {
       '@type': 'Organization',
       name: appItem.developer || siteName,
@@ -179,10 +198,17 @@ function buildAppSeo(appItem: AppItem, origin: string, siteName: string): Resolv
     };
   }
 
+  const seoTitlesListHtml = (appItem.seoTitles || []).length
+    ? `<h2>Popular Search Titles</h2><ul>${(appItem.seoTitles || []).slice(0, 50).map((t) => `<li>${escapeHtml(t)}</li>`).join('')}</ul>`
+    : '';
+  const hashtagsHtml = (appItem.hashtags || []).length
+    ? `<p>${escapeHtml((appItem.hashtags || []).join(' '))}</p>`
+    : '';
+
   const noscriptHtml = `
     <noscript id="seo-fallback">
       <main style="max-width:760px;margin:24px auto;padding:16px;font-family:sans-serif;color:#0f172a;">
-        <h1>${escapeHtml(appItem.title)} ${escapeHtml(modTag)} ${escapeHtml(appItem.version)}</h1>
+        <h1>${escapeHtml(title)}</h1>
         <p>${escapeHtml(description)}</p>
         <ul>
           <li>Developer: ${escapeHtml(appItem.developer)}</li>
@@ -190,6 +216,8 @@ function buildAppSeo(appItem: AppItem, origin: string, siteName: string): Resolv
           <li>Size: ${escapeHtml(appItem.size)}</li>
           <li>Android: ${escapeHtml(appItem.minAndroid)}</li>
         </ul>
+        ${seoTitlesListHtml}
+        ${hashtagsHtml}
         <p><a href="${escapeHtml(origin)}/">Browse more Android APKs on ${escapeHtml(siteName)}</a></p>
       </main>
     </noscript>
@@ -198,6 +226,7 @@ function buildAppSeo(appItem: AppItem, origin: string, siteName: string): Resolv
   return {
     title,
     description,
+    keywords: keywordsStr || undefined,
     canonicalUrl,
     siteName,
     ogType: 'website',
@@ -399,11 +428,18 @@ export function injectSeoIntoHtml(html: string, pathname: string, origin: string
   const imageTags = seo.imageUrl
     ? `\n    <meta property="og:image" content="${escapeHtml(seo.imageUrl)}" />\n    <meta name="twitter:image" content="${escapeHtml(seo.imageUrl)}" />`
     : '';
+  const keywordsTag = seo.keywords
+    ? `\n    <meta name="keywords" content="${escapeHtml(seo.keywords)}" />`
+    : '';
 
   const extraHeadTags =
     `\n    <link rel="canonical" href="${safeCanonical}" />` +
+    `\n    <link rel="alternate" hreflang="en-us" href="${safeCanonical}" />` +
+    `\n    <link rel="alternate" hreflang="x-default" href="${safeCanonical}" />` +
+    `\n    <meta property="og:locale" content="en_US" />` +
     `\n    <meta name="robots" content="${safeRobots}" />` +
     `\n    <meta property="og:url" content="${safeCanonical}" />` +
+    keywordsTag +
     imageTags +
     `\n    <script type="application/ld+json">${safeJsonLd(seo.jsonLd)}</script>\n  `;
 

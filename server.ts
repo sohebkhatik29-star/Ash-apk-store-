@@ -217,7 +217,12 @@ app.get('/api/apps', (req: Request, res: Response) => {
     results = results.filter((app: any) =>
       app.title.toLowerCase().includes(q) ||
       app.developer.toLowerCase().includes(q) ||
-      app.category.toLowerCase().includes(q)
+      app.category.toLowerCase().includes(q) ||
+      String(app.seoTitle || '').toLowerCase().includes(q) ||
+      String(app.seoDescription || '').toLowerCase().includes(q) ||
+      (Array.isArray(app.seoTitles) && app.seoTitles.some((t: string) => t.toLowerCase().includes(q))) ||
+      (Array.isArray(app.seoKeywords) && app.seoKeywords.some((k: string) => k.toLowerCase().includes(q))) ||
+      (Array.isArray(app.hashtags) && app.hashtags.some((h: string) => h.toLowerCase().includes(q)))
     );
   }
   if (sort === 'popular') results.sort((a: any, b: any) => b.downloads - a.downloads);

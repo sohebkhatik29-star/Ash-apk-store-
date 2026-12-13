@@ -1,6 +1,7 @@
 export interface ClientSeoOptions {
   title: string;
   description?: string;
+  keywords?: string[];
   canonicalPath?: string;
   robots?: string;
 }
@@ -15,7 +16,7 @@ function upsertMeta(attr: 'name' | 'property', key: string, content: string) {
   el.setAttribute('content', content);
 }
 
-export function updateClientSeo({ title, description, canonicalPath, robots }: ClientSeoOptions) {
+export function updateClientSeo({ title, description, keywords, canonicalPath, robots }: ClientSeoOptions) {
   if (typeof document === 'undefined') return;
 
   document.title = title;
@@ -26,6 +27,10 @@ export function updateClientSeo({ title, description, canonicalPath, robots }: C
     upsertMeta('name', 'description', description);
     upsertMeta('property', 'og:description', description);
     upsertMeta('name', 'twitter:description', description);
+  }
+
+  if (keywords && keywords.length > 0) {
+    upsertMeta('name', 'keywords', keywords.join(', '));
   }
 
   if (canonicalPath && typeof window !== 'undefined') {

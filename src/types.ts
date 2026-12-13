@@ -45,6 +45,11 @@ export interface AppItem {
   status: 'published' | 'draft';
   featured: boolean;
   badgeText?: string;
+  seoTitle?: string;
+  seoDescription?: string;
+  seoTitles?: string[];
+  seoKeywords?: string[];
+  hashtags?: string[];
   createdAt: string;
   updatedAt: string;
 }

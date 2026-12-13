@@ -553,3 +553,42 @@ export async function adminRevokeGptToken(): Promise<void> {
   if (!res.ok) throw new Error('Failed to revoke ChatGPT API token');
 }
 
+export interface AiSeoResult {
+  title: string;
+  developer: string;
+  category: string;
+  type: 'game' | 'app';
+  version: string;
+  minAndroid: string;
+  packageName: string;
+  seoTitle: string;
+  seoDescription: string;
+  shortDescription: string;
+  description: string;
+  seoTitles: string[];
+  seoKeywords: string[];
+  hashtags: string[];
+}
+
+export async function adminGenerateAppSeo(payload: {
+  prompt?: string;
+  title?: string;
+  developer?: string;
+  category?: string;
+  type?: 'game' | 'app';
+  version?: string;
+  size?: string;
+  minAndroid?: string;
+  modFeatures?: string;
+}): Promise<AiSeoResult> {
+  const res = await fetch(`${API_BASE}/admin/ai-seo`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...getAdminAuthHeader() },
+    body: JSON.stringify(payload),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data.error || 'AI SEO generation failed');
+  }
+  return data;
+}

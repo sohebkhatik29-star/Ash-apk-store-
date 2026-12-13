@@ -14,6 +14,7 @@ import {
   getCloudSyncStatus,
 } from './telegramBot.js';
 import { saveFileToGridFS } from './fileStorage.js';
+import { generateAppSeoWithGemini } from './aiSeo.js';
 
 function mirrorUploadToTelegramBg(filePath: string, filename: string, originalName?: string) {
   const caption = originalName ? `☁️ ${originalName}` : undefined;
@@ -97,6 +98,25 @@ function cleanScreenshotList(raw: any): string[] {
     .filter((s: string) => s.startsWith('http') || s.startsWith('/'));
 }
 
+function normalizeSeoList(raw: unknown, splitRegex: RegExp, maxItems: number): string[] {
+  const arr = Array.isArray(raw)
+    ? raw.map((x) => String(x || '').trim())
+    : typeof raw === 'string'
+      ? raw.split(splitRegex).map((x) => x.trim())
+      : [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of arr) {
+    if (!item) continue;
+    const key = item.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(item);
+    if (out.length >= maxItems) break;
+  }
+  return out;
+}
+
 export function setupAdminRoutes(app: Express, uploadsDir: string) {
   const uploadsTmpDir = path.join(uploadsDir, '.tmp');
   if (!fs.existsSync(uploadsTmpDir)) {
@@ -175,6 +195,11 @@ export function setupAdminRoutes(app: Express, uploadsDir: string) {
       downloadLinks: enrichDownloadLinksWithTelegramMeta(raw.downloadLinks),
       status: raw.status === 'draft' ? 'draft' : 'published',
       featured: Boolean(raw.featured),
+      seoTitle: typeof raw.seoTitle === 'string' ? raw.seoTitle.trim().slice(0, 120) : undefined,
+      seoDescription: typeof raw.seoDescription === 'string' ? raw.seoDescription.trim().slice(0, 180) : undefined,
+      seoTitles: normalizeSeoList(raw.seoTitles, /\r?\n/, 100),
+      seoKeywords: normalizeSeoList(raw.seoKeywords, /[,\r\n]+/, 60),
+      hashtags: normalizeSeoList(raw.hashtags, /[\s,\r\n]+/, 40).map((t) => (t.startsWith('#') ? t : `#${t.replace(/^#+/, '')}`)),
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     };
@@ -182,6 +207,36 @@ export function setupAdminRoutes(app: Express, uploadsDir: string) {
     db.save();
     db.logActivity('CREATE_APP', `Created app: ${newApp.title}`, req.user?.username || 'admin');
     res.status(201).json(newApp);
+  });
+
+  app.post('/api/admin/ai-seo', requireAdminAuth, express.json(), async (req: AuthRequest, res: Response) => {
+    try {
+      const raw = req.body || {};
+      const prompt = String(raw.prompt || '').trim();
+      const title = String(raw.title || '').trim();
+      if (!prompt && !title) {
+        return res.status(400).json({ error: 'Enter an App Title or AI Search Prompt first.' });
+      }
+      const data = db.getData();
+      const result = await generateAppSeoWithGemini({
+        prompt,
+        title,
+        developer: String(raw.developer || '').trim(),
+        category: String(raw.category || '').trim(),
+        type: raw.type === 'app' ? 'app' : raw.type === 'game' ? 'game' : undefined,
+        version: String(raw.version || '').trim(),
+        size: String(raw.size || '').trim(),
+        minAndroid: String(raw.minAndroid || '').trim(),
+        modFeatures: String(raw.modFeatures || '').trim(),
+        categoriesList: (data.categories || []).map((c) => c.name),
+        siteName: data.settings.siteName || 'AshApk',
+      });
+      res.json(result);
+    } catch (err: any) {
+      const msg = err?.message || 'Gemini AI SEO generation failed.';
+      const status = msg.includes('GEMINI_API_KEY') ? 400 : 502;
+      res.status(status).json({ error: msg });
+    }
   });
 
   app.put('/api/admin/apps/:id', requireAdminAuth, (req: AuthRequest, res: Response) => {
@@ -203,6 +258,13 @@ export function setupAdminRoutes(app: Express, uploadsDir: string) {
       views: raw.views !== undefined ? Number(raw.views) : existing.views,
       rating: raw.rating !== undefined ? Number(raw.rating) : existing.rating,
       totalRatings: raw.totalRatings !== undefined ? Number(raw.totalRatings) : existing.totalRatings,
+      seoTitle: raw.seoTitle !== undefined ? String(raw.seoTitle || '').trim().slice(0, 120) : existing.seoTitle,
+      seoDescription: raw.seoDescription !== undefined ? String(raw.seoDescription || '').trim().slice(0, 180) : existing.seoDescription,
+      seoTitles: raw.seoTitles !== undefined ? normalizeSeoList(raw.seoTitles, /\r?\n/, 100) : existing.seoTitles,
+      seoKeywords: raw.seoKeywords !== undefined ? normalizeSeoList(raw.seoKeywords, /[,\r\n]+/, 60) : existing.seoKeywords,
+      hashtags: raw.hashtags !== undefined
+        ? normalizeSeoList(raw.hashtags, /[\s,\r\n]+/, 40).map((t) => (t.startsWith('#') ? t : `#${t.replace(/^#+/, '')}`))
+        : existing.hashtags,
       screenshots,
       downloadLinks: enrichDownloadLinksWithTelegramMeta(
         Array.isArray(raw.downloadLinks) ? raw.downloadLinks : existing.downloadLinks
