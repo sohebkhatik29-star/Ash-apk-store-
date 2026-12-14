@@ -157,7 +157,7 @@ export function setupAdminRoutes(app: Express, uploadsDir: string) {
     res.json({ id: user.id, username: user.username, email: user.email, role: user.role });
   });
 
-  app.post('/api/admin/apps', requireAdminAuth, (req: AuthRequest, res: Response) => {
+  app.post('/api/admin/apps', requireAdminAuth, async (req: AuthRequest, res: Response) => {
     const data = db.getData();
     const raw = req.body;
     if (!raw.title || !raw.developer || !raw.category) {
@@ -165,6 +165,53 @@ export function setupAdminRoutes(app: Express, uploadsDir: string) {
     }
     const slug = (raw.slug || raw.title).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
     const screenshots = cleanScreenshotList(raw.screenshots);
+
+    let seoTitle = typeof raw.seoTitle === 'string' ? raw.seoTitle.trim().slice(0, 120) : '';
+    let seoDescription = typeof raw.seoDescription === 'string' ? raw.seoDescription.trim().slice(0, 180) : '';
+    let seoTitles = normalizeSeoList(raw.seoTitles, /\r?\n/, 100);
+    let seoKeywords = normalizeSeoList(raw.seoKeywords, /[,\r\n]+/, 60);
+    let hashtags = normalizeSeoList(raw.hashtags, /[\s,\r\n]+/, 40).map((t) =>
+      t.startsWith('#') ? t : `#${t.replace(/^#+/, '')}`
+    );
+    let shortDescription = String(raw.shortDescription || '').trim();
+    let description = String(raw.description || '').trim();
+
+    const geminiKey = String(process.env.GEMINI_API_KEY || '').trim();
+    if (
+      geminiKey &&
+      !geminiKey.startsWith('MY_') &&
+      (!seoTitle || seoTitles.length === 0)
+    ) {
+      try {
+        const aiSeo = await generateAppSeoWithGemini({
+          prompt: `${raw.title} ${raw.isMod ? 'mod apk' : 'apk'} download for android`,
+          title: String(raw.title).trim(),
+          developer: String(raw.developer).trim(),
+          category: String(raw.category).trim(),
+          type: raw.type === 'app' ? 'app' : 'game',
+          version: String(raw.version || 'v1.0.0').trim(),
+          size: String(raw.size || '50 MB').trim(),
+          minAndroid: String(raw.minAndroid || 'Android 7.0+').trim(),
+          modFeatures: String(raw.modFeatures || '').trim(),
+          categoriesList: (data.categories || []).map((c) => c.name),
+          siteName: data.settings.siteName || 'AshApk',
+        });
+        if (!seoTitle) seoTitle = aiSeo.seoTitle;
+        if (!seoDescription) seoDescription = aiSeo.seoDescription;
+        if (seoTitles.length === 0) seoTitles = aiSeo.seoTitles;
+        if (seoKeywords.length === 0) seoKeywords = aiSeo.seoKeywords;
+        if (hashtags.length === 0) hashtags = aiSeo.hashtags;
+        if (!shortDescription || shortDescription === raw.title.trim()) {
+          shortDescription = aiSeo.shortDescription;
+        }
+        if (!description || description === raw.title.trim()) {
+          description = aiSeo.description;
+        }
+      } catch (err: any) {
+        console.warn('[AshApk] Auto AI SEO during create-app skipped:', err?.message || err);
+      }
+    }
+
     const newApp: AppItem = {
       id: `app_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
       title: raw.title.trim(),
@@ -189,17 +236,17 @@ export function setupAdminRoutes(app: Express, uploadsDir: string) {
       icon: raw.icon || '',
       banner: raw.banner || '',
       screenshots,
-      shortDescription: raw.shortDescription || raw.title,
-      description: raw.description || raw.shortDescription || raw.title,
+      shortDescription: shortDescription || raw.title,
+      description: description || shortDescription || raw.title,
       changelog: Array.isArray(raw.changelog) ? raw.changelog : ['Initial release'],
       downloadLinks: enrichDownloadLinksWithTelegramMeta(raw.downloadLinks),
       status: raw.status === 'draft' ? 'draft' : 'published',
       featured: Boolean(raw.featured),
-      seoTitle: typeof raw.seoTitle === 'string' ? raw.seoTitle.trim().slice(0, 120) : undefined,
-      seoDescription: typeof raw.seoDescription === 'string' ? raw.seoDescription.trim().slice(0, 180) : undefined,
-      seoTitles: normalizeSeoList(raw.seoTitles, /\r?\n/, 100),
-      seoKeywords: normalizeSeoList(raw.seoKeywords, /[,\r\n]+/, 60),
-      hashtags: normalizeSeoList(raw.hashtags, /[\s,\r\n]+/, 40).map((t) => (t.startsWith('#') ? t : `#${t.replace(/^#+/, '')}`)),
+      seoTitle: seoTitle || undefined,
+      seoDescription: seoDescription || undefined,
+      seoTitles,
+      seoKeywords,
+      hashtags,
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     };

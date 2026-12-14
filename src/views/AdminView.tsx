@@ -53,6 +53,8 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigateHome, onSelectAp
   const [showGptToken, setShowGptToken] = useState(false);
   const [aiSeoPrompt, setAiSeoPrompt] = useState('');
   const [aiSeoLoading, setAiSeoLoading] = useState(false);
+  const [aiSeoError, setAiSeoError] = useState('');
+  const [aiSeoNotice, setAiSeoNotice] = useState('');
   const [upgradingAppSeoId, setUpgradingAppSeoId] = useState<string | null>(null);
   const [batchSeoProgress, setBatchSeoProgress] = useState<string>('');
   const [deleteTarget, setDeleteTarget] = useState<{ type: string; id: string; title: string } | null>(null);
@@ -154,6 +156,8 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigateHome, onSelectAp
     setApkUploadStatus('');
     setCloudSyncInfo(null);
     setAiSeoPrompt('');
+    setAiSeoError('');
+    setAiSeoNotice('');
     setIsCreatingApp(true);
     setEditingApp({
       title: '', developer: '', category: categoriesList[0]?.name || 'Arcade',
@@ -170,26 +174,38 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigateHome, onSelectAp
     });
   };
 
-  const handleAiGenerateSeo = async () => {
-    if (!editingApp) return;
-    const promptVal = aiSeoPrompt.trim();
-    const titleVal = (editingApp.title || '').trim();
+  const runAutoAiSeo = async (opts?: {
+    prompt?: string;
+    title?: string;
+    version?: string;
+    size?: string;
+    silentIfEmpty?: boolean;
+  }) => {
+    const snap = editingApp;
+    if (!snap) return;
+    const promptVal = (opts?.prompt ?? aiSeoPrompt).trim();
+    const titleVal = (opts?.title ?? snap.title ?? '').trim();
     if (!promptVal && !titleVal) {
-      showToast('App Title ya AI Search Prompt likho pehle!', 'error');
+      if (!opts?.silentIfEmpty) {
+        setAiSeoError('App Title ya AI Search Prompt likho pehle!');
+        showToast('App Title ya AI Search Prompt likho pehle!', 'error');
+      }
       return;
     }
     setAiSeoLoading(true);
+    setAiSeoError('');
+    setAiSeoNotice('');
     try {
       const res = await adminGenerateAppSeo({
         prompt: promptVal || titleVal,
         title: titleVal,
-        developer: (editingApp.developer || '').trim(),
-        category: editingApp.category,
-        type: editingApp.type,
-        version: editingApp.version,
-        size: editingApp.size,
-        minAndroid: editingApp.minAndroid,
-        modFeatures: editingApp.modFeatures,
+        developer: (snap.developer || '').trim(),
+        category: snap.category,
+        type: snap.type,
+        version: (opts?.version ?? snap.version ?? '').trim(),
+        size: (opts?.size ?? snap.size ?? '').trim(),
+        minAndroid: snap.minAndroid,
+        modFeatures: snap.modFeatures,
       });
       setEditingApp((prev) => {
         if (!prev) return prev;
@@ -211,12 +227,20 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigateHome, onSelectAp
           hashtags: res.hashtags,
         };
       });
-      showToast(`AI SEO ready! ${res.seoTitles.length} titles + ${res.hashtags.length} hashtags added.`);
+      const msg = `AI ready: ${res.seoTitles.length} SEO Titles, SEO Description & ${res.hashtags.length} Hashtags added!`;
+      setAiSeoNotice(msg);
+      showToast(msg);
     } catch (err: any) {
-      showToast(err.message || 'AI SEO generation failed', 'error');
+      const errMsg = err?.message || 'AI SEO generation failed';
+      setAiSeoError(errMsg);
+      showToast(errMsg, 'error');
     } finally {
       setAiSeoLoading(false);
     }
+  };
+
+  const handleAiGenerateSeo = async () => {
+    await runAutoAiSeo();
   };
 
   const handleQuickSeoUpgradeApp = async (app: AppItem) => {
@@ -372,6 +396,21 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigateHome, onSelectAp
         updatedAt: Date.now(),
       });
       showToast(`Uploaded ${res.originalName} (${res.size})`);
+
+      // Automatically trigger AI SEO generation if SEO titles are not yet populated
+      if (!editingApp.seoTitles || editingApp.seoTitles.length === 0) {
+        const autoTitle = (editingApp.title || parsedTitle || baseName).trim();
+        const autoPrompt = `${baseName.replace(/[-_]/g, ' ')} ${editingApp.isMod ? 'mod apk' : 'apk'} download for android`;
+        setApkUploadStatus(`Uploaded ${res.originalName} — AI generating SEO titles & description...`);
+        await runAutoAiSeo({
+          prompt: autoPrompt,
+          title: autoTitle,
+          version: parsedVersion || editingApp.version,
+          size: res.size,
+          silentIfEmpty: true,
+        });
+        setApkUploadStatus(`Uploaded: ${res.originalName} (${res.size})`);
+      }
     } catch (err: any) {
       showToast('Upload failed: ' + (err.message || ''), 'error');
       setApkUploadStatus('');
@@ -598,7 +637,7 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigateHome, onSelectAp
                         {upgradingAppSeoId === app.id ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
                         <span className="hidden xs:inline sm:inline">AI SEO</span>
                       </button>
-                      <button onClick={() => { setIsCreatingApp(false); setApkUploadStatus(''); setCloudSyncInfo(null); setAiSeoPrompt(''); setEditingApp({ ...app }); }} className="p-2.5 text-slate-600 hover:bg-slate-100 rounded-xl cursor-pointer"><Edit2 className="w-4 h-4" /></button>
+                      <button onClick={() => { setIsCreatingApp(false); setApkUploadStatus(''); setCloudSyncInfo(null); setAiSeoPrompt(''); setAiSeoError(''); setAiSeoNotice(''); setEditingApp({ ...app }); }} className="p-2.5 text-slate-600 hover:bg-slate-100 rounded-xl cursor-pointer"><Edit2 className="w-4 h-4" /></button>
                       <button onClick={() => setDeleteTarget({ type: 'app', id: app.id, title: app.title })} className="p-2.5 text-rose-600 hover:bg-rose-50 rounded-xl cursor-pointer"><Trash2 className="w-4 h-4" /></button>
                     </div>
                   </div>
@@ -935,8 +974,18 @@ When the user sends an APK/XAPK/ZIP file (uploaded in chat) or gives an app name
                 </button>
               </div>
               <p className="text-[11px] text-emerald-800">
-                App details ya prompt dalo — AI aapka MOD info preserve karke USA/Global SEO Title, 50+ search titles, meta description, full overview aur hashtags khud bhar dega.
+                App details / prompt dalo ya seedha APK upload karo — AI khud-ba-khud USA/Global SEO Title, 50+ search titles, meta description, overview aur hashtags bhar dega (aapka MOD info safe rahega).
               </p>
+              {aiSeoNotice && (
+                <div className="p-2.5 rounded-xl bg-white border border-emerald-300 text-xs font-bold text-emerald-800">
+                  ✅ {aiSeoNotice}
+                </div>
+              )}
+              {aiSeoError && (
+                <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-xs font-bold text-rose-700">
+                  ⚠️ {aiSeoError}
+                </div>
+              )}
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">

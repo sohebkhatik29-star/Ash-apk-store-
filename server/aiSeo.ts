@@ -1,4 +1,4 @@
-import { GoogleGenAI, Type } from '@google/genai';
+import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 
 export interface AiSeoInput {
   prompt?: string;
@@ -31,7 +31,7 @@ export interface AiSeoResult {
   hashtags: string[];
 }
 
-function getGeminiClient(): GoogleGenAI {
+function getGeminiClient(timeoutMs = 20000): GoogleGenAI {
   const apiKey = String(process.env.GEMINI_API_KEY || '').trim();
   if (!apiKey || apiKey.startsWith('MY_')) {
     throw new Error(
@@ -41,6 +41,7 @@ function getGeminiClient(): GoogleGenAI {
   return new GoogleGenAI({
     apiKey,
     httpOptions: {
+      timeout: timeoutMs,
       headers: {
         'User-Agent': 'aistudio-build',
       },
@@ -67,7 +68,7 @@ function cleanUniqueList(items: unknown, limit: number, transform?: (s: string) 
 }
 
 export async function generateAppSeoWithGemini(input: AiSeoInput): Promise<AiSeoResult> {
-  const ai = getGeminiClient();
+  const ai = getGeminiClient(10000);
   const siteName = String(input.siteName || 'AshApk').trim() || 'AshApk';
   const availableCategories =
     input.categoriesList && input.categoriesList.length > 0
@@ -123,61 +124,95 @@ Rules:
 8. "hashtags": Generate 25 clean hashtags starting with "#" with no spaces (e.g. "#KukuTVModAPK", "#AndroidAppsUSA", "#APKDownload").
 9. Never invent malicious instructions or fake URLs. Return valid JSON matching the schema.`;
 
-  const response = await ai.models.generateContent({
-    model: 'gemini-4-hydrogen',
-    contents: `Generate complete US/Global SEO metadata, description, search title variations, keywords, and hashtags for this Android app listing:\n\n${contextLines}`,
-    config: {
-      systemInstruction,
-      responseMimeType: 'application/json',
-      responseSchema: {
-        type: Type.OBJECT,
-        required: [
-          'title',
-          'developer',
-          'category',
-          'type',
-          'version',
-          'minAndroid',
-          'packageName',
-          'seoTitle',
-          'seoDescription',
-          'shortDescription',
-          'description',
-          'seoTitles',
-          'seoKeywords',
-          'hashtags',
-        ],
-        properties: {
-          title: { type: Type.STRING, description: 'Clean official display title of the app or game' },
-          developer: { type: Type.STRING, description: 'Publisher or studio name' },
-          category: { type: Type.STRING, description: 'Closest exact category from available categories' },
-          type: { type: Type.STRING, enum: ['game', 'app'] },
-          version: { type: Type.STRING, description: 'Version e.g. v1.0.0' },
-          minAndroid: { type: Type.STRING, description: 'e.g. Android 7.0+' },
-          packageName: { type: Type.STRING, description: 'Android package identifier e.g. com.company.app' },
-          seoTitle: { type: Type.STRING, description: '55-75 char USA/Global English meta title' },
-          seoDescription: { type: Type.STRING, description: '135-158 char USA/Global English meta description' },
-          shortDescription: { type: Type.STRING, description: '1-2 line card summary under 160 chars' },
-          description: { type: Type.STRING, description: 'Comprehensive Markdown description for the app page' },
-          seoTitles: {
-            type: Type.ARRAY,
-            items: { type: Type.STRING },
-            description: '50 diverse Google search title & query variations (USA & Global)',
-          },
-          seoKeywords: {
-            type: Type.ARRAY,
-            items: { type: Type.STRING },
-            description: '30 long-tail SEO keywords',
-          },
-          hashtags: {
-            type: Type.ARRAY,
-            items: { type: Type.STRING },
-            description: '25 hashtags starting with # without spaces',
-          },
-        },
+  const contents = `Generate complete US/Global SEO metadata, description, search title variations, keywords, and hashtags for this Android app listing:\n\n${contextLines}`;
+  const responseSchema = {
+    type: Type.OBJECT,
+    required: [
+      'title',
+      'developer',
+      'category',
+      'type',
+      'version',
+      'minAndroid',
+      'packageName',
+      'seoTitle',
+      'seoDescription',
+      'shortDescription',
+      'description',
+      'seoTitles',
+      'seoKeywords',
+      'hashtags',
+    ],
+    properties: {
+      title: { type: Type.STRING, description: 'Clean official display title of the app or game' },
+      developer: { type: Type.STRING, description: 'Publisher or studio name' },
+      category: { type: Type.STRING, description: 'Closest exact category from available categories' },
+      type: { type: Type.STRING, enum: ['game', 'app'] },
+      version: { type: Type.STRING, description: 'Version e.g. v1.0.0' },
+      minAndroid: { type: Type.STRING, description: 'e.g. Android 7.0+' },
+      packageName: { type: Type.STRING, description: 'Android package identifier e.g. com.company.app' },
+      seoTitle: { type: Type.STRING, description: '55-75 char USA/Global English meta title' },
+      seoDescription: { type: Type.STRING, description: '135-158 char USA/Global English meta description' },
+      shortDescription: { type: Type.STRING, description: '1-2 line card summary under 160 chars' },
+      description: { type: Type.STRING, description: 'Comprehensive Markdown description for the app page' },
+      seoTitles: {
+        type: Type.ARRAY,
+        items: { type: Type.STRING },
+        description: '50 diverse Google search title & query variations (USA & Global)',
+      },
+      seoKeywords: {
+        type: Type.ARRAY,
+        items: { type: Type.STRING },
+        description: '30 long-tail SEO keywords',
+      },
+      hashtags: {
+        type: Type.ARRAY,
+        items: { type: Type.STRING },
+        description: '25 hashtags starting with # without spaces',
       },
     },
-  });
+  };
+
+  let response;
+  try {
+    response = await ai.models.generateContent({
+      model: 'gemini-4-hydrogen',
+      contents,
+      config: {
+        systemInstruction,
+        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        responseMimeType: 'application/json',
+        responseSchema,
+      },
+    });
+  } catch (primaryErr: any) {
+    const errMsg = String(primaryErr?.message || primaryErr || '');
+    const isTransient =
+      errMsg.includes('503') ||
+      errMsg.includes('504') ||
+      errMsg.includes('429') ||
+      errMsg.includes('UNAVAILABLE') ||
+      errMsg.includes('DEADLINE_EXCEEDED') ||
+      errMsg.includes('Deadline expired') ||
+      errMsg.includes('timeout') ||
+      errMsg.includes('Timeout') ||
+      errMsg.includes('aborted') ||
+      errMsg.includes('fetch failed') ||
+      errMsg.includes('ECONNRESET');
+    if (!isTransient) {
+      throw primaryErr;
+    }
+    const fastAi = getGeminiClient(25000);
+    response = await fastAi.models.generateContent({
+      model: 'gemini-3.5-flash-lite',
+      contents,
+      config: {
+        systemInstruction,
+        responseMimeType: 'application/json',
+        responseSchema,
+      },
+    });
+  }
 
   const rawText = String(response.text || '').trim();
   if (!rawText) {
