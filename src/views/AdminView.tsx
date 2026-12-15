@@ -180,6 +180,7 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigateHome, onSelectAp
     version?: string;
     size?: string;
     silentIfEmpty?: boolean;
+    preserveUserText?: boolean;
   }) => {
     const snap = editingApp;
     if (!snap) return;
@@ -209,6 +210,8 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigateHome, onSelectAp
       });
       setEditingApp((prev) => {
         if (!prev) return prev;
+        const keepShort = opts?.preserveUserText && prev.shortDescription?.trim();
+        const keepDesc = opts?.preserveUserText && prev.description?.trim();
         return {
           ...prev,
           title: prev.title?.trim() ? prev.title : res.title,
@@ -218,8 +221,8 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigateHome, onSelectAp
           version: prev.version && prev.version !== 'v1.0.0' ? prev.version : res.version,
           minAndroid: prev.minAndroid || res.minAndroid,
           packageName: prev.packageName || res.packageName,
-          shortDescription: res.shortDescription,
-          description: res.description,
+          shortDescription: keepShort ? prev.shortDescription : res.shortDescription,
+          description: keepDesc ? prev.description : res.description,
           seoTitle: res.seoTitle,
           seoDescription: res.seoDescription,
           seoTitles: res.seoTitles,
@@ -408,6 +411,7 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigateHome, onSelectAp
           version: parsedVersion || editingApp.version,
           size: res.size,
           silentIfEmpty: true,
+          preserveUserText: true,
         });
         setApkUploadStatus(`Uploaded: ${res.originalName} (${res.size})`);
       }
