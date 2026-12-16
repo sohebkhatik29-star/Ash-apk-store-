@@ -54,10 +54,16 @@ export const BannerSlider: React.FC<BannerSliderProps> = ({ banners, onSelectApp
         style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' }}
       >
         {banners.map((banner) => (
-          <div
+          <a
             key={banner.id}
-            onClick={() => banner.appSlug && onSelectApp(banner.appSlug)}
-            className={`min-w-[280px] sm:min-w-[340px] max-w-[340px] snap-start shrink-0 rounded-2xl p-4 bg-gradient-to-br ${banner.bgGradient} border relative overflow-hidden cursor-pointer group shadow-xs hover:shadow-md transition-all`}
+            href={banner.appSlug ? `/app/${encodeURIComponent(banner.appSlug)}` : '/'}
+            onClick={(e) => {
+              if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                e.preventDefault();
+                if (banner.appSlug) onSelectApp(banner.appSlug);
+              }
+            }}
+            className={`min-w-[280px] sm:min-w-[340px] max-w-[340px] snap-start shrink-0 rounded-2xl p-4 bg-gradient-to-br ${banner.bgGradient} border relative overflow-hidden cursor-pointer group shadow-xs hover:shadow-md transition-all block`}
           >
             {/* Ambient background decoration */}
             <div className="absolute top-0 right-0 w-32 h-32 bg-white/10 dark:bg-white/5 rounded-full blur-2xl -mr-8 -mt-8 pointer-events-none" />
@@ -84,7 +90,7 @@ export const BannerSlider: React.FC<BannerSliderProps> = ({ banners, onSelectApp
                 </p>
               </div>
             </div>
-          </div>
+          </a>
         ))}
       </div>
     </section>

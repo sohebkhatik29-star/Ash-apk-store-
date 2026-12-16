@@ -151,7 +151,31 @@ export const AppDetailView: React.FC<AppDetailViewProps> = ({ slug, onNavigate, 
   return (
     <div className="space-y-6 pb-12">
       <nav className="flex items-center gap-1.5 text-xs text-slate-500 overflow-x-auto py-1">
-        <button onClick={() => onNavigate('home')} className="hover:text-emerald-600 cursor-pointer">{t('navHome')}</button>
+        <a
+          href="/"
+          onClick={(e) => {
+            if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+              e.preventDefault();
+              onNavigate('home');
+            }
+          }}
+          className="hover:text-emerald-600 cursor-pointer"
+        >
+          {t('navHome')}
+        </a>
+        <ChevronRight className="w-3.5 h-3.5" />
+        <a
+          href={app.type === 'game' ? '/games' : '/apps'}
+          onClick={(e) => {
+            if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+              e.preventDefault();
+              onNavigate(app.type === 'game' ? 'games' : 'apps');
+            }
+          }}
+          className="hover:text-emerald-600 cursor-pointer"
+        >
+          {app.category}
+        </a>
         <ChevronRight className="w-3.5 h-3.5" />
         <span className="text-slate-800 font-bold truncate">{app.title}</span>
       </nav>
@@ -357,6 +381,32 @@ export const AppDetailView: React.FC<AppDetailViewProps> = ({ slug, onNavigate, 
         {links.length === 0 && <p className="text-sm text-slate-400">No download links configured.</p>}
       </section>
 
+      <section className="rounded-3xl bg-white border border-slate-200 p-5 space-y-3">
+        <h2 className="text-sm font-extrabold text-slate-800">
+          FAQ: {app.title} {app.version} ({app.isMod ? 'MOD APK' : 'APK'})
+        </h2>
+        <div className="space-y-2.5 text-xs text-slate-600">
+          <div>
+            <h3 className="font-bold text-slate-800">How to download and install {app.title} on Android?</h3>
+            <p>
+              Tap the Download APK button above, save the {app.size} installer, enable Install Unknown Apps in Android Settings if prompted, and open the file to install.
+            </p>
+          </div>
+          <div>
+            <h3 className="font-bold text-slate-800">Is {app.title} {app.version} safe and verified?</h3>
+            <p>
+              Yes, every APK listed on {settings?.siteName || 'AshApk'} is checked before publishing and requires {app.minAndroid}.
+            </p>
+          </div>
+          {app.modFeatures && (
+            <div>
+              <h3 className="font-bold text-slate-800">What MOD features are included in {app.title}?</h3>
+              <p>{app.modFeatures}</p>
+            </div>
+          )}
+        </div>
+      </section>
+
       {((app.seoTitles && app.seoTitles.length > 0) || (app.hashtags && app.hashtags.length > 0)) && (
         <section className="rounded-3xl bg-white border border-slate-200 p-5 space-y-3">
           {app.hashtags && app.hashtags.length > 0 && (
@@ -376,14 +426,14 @@ export const AppDetailView: React.FC<AppDetailViewProps> = ({ slug, onNavigate, 
           )}
 
           {app.seoTitles && app.seoTitles.length > 0 && (
-            <details className="group pt-2 border-t border-slate-100">
+            <details open className="group pt-2 border-t border-slate-100">
               <summary className="text-xs font-extrabold uppercase tracking-wide text-slate-600 cursor-pointer select-none flex items-center justify-between">
                 <span>Popular Searches &amp; Related Titles ({app.seoTitles.length})</span>
                 <span className="text-emerald-600 text-[11px] font-bold group-open:hidden">Show all</span>
                 <span className="text-slate-400 text-[11px] font-bold hidden group-open:inline">Hide</span>
               </summary>
               <ul className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-xs text-slate-600">
-                {app.seoTitles.map((titleItem, idx) => (
+                {app.seoTitles.slice(0, 20).map((titleItem, idx) => (
                   <li key={idx} className="px-2.5 py-1.5 rounded-lg bg-slate-50 border border-slate-100">
                     {titleItem}
                   </li>
@@ -399,10 +449,20 @@ export const AppDetailView: React.FC<AppDetailViewProps> = ({ slug, onNavigate, 
           <h3 className="text-sm font-extrabold text-slate-800 flex items-center gap-1.5"><Sparkles className="w-4 h-4 text-emerald-500" />{t('relatedApps')}</h3>
           <div className="flex gap-3 overflow-x-auto pb-2">
             {relatedApps.map((rel) => (
-              <button key={rel.id} type="button" onClick={() => onSelectApp(rel.slug)} className="w-24 shrink-0 text-center cursor-pointer">
-                {rel.icon ? <img src={rel.icon} alt="" className="w-20 h-20 mx-auto rounded-2xl object-cover" referrerPolicy="no-referrer" /> : <div className="w-20 h-20 mx-auto rounded-2xl bg-slate-100" />}
+              <a
+                key={rel.id}
+                href={`/app/${encodeURIComponent(rel.slug)}`}
+                onClick={(e) => {
+                  if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                    e.preventDefault();
+                    onSelectApp(rel.slug);
+                  }
+                }}
+                className="w-24 shrink-0 text-center cursor-pointer block"
+              >
+                {rel.icon ? <img src={rel.icon} alt={rel.title} className="w-20 h-20 mx-auto rounded-2xl object-cover" referrerPolicy="no-referrer" /> : <div className="w-20 h-20 mx-auto rounded-2xl bg-slate-100" />}
                 <p className="font-bold text-xs text-slate-800 line-clamp-1 mt-1">{rel.title}</p>
-              </button>
+              </a>
             ))}
           </div>
         </section>

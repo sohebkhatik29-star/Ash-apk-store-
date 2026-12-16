@@ -29,9 +29,9 @@ export const HomeView: React.FC<HomeViewProps> = ({ settings, onSelectApp, onNav
       try {
         const [bannersData, gamesRes, appsRes, allRes, paidRes] = await Promise.all([
           fetchBanners(),
-          fetchApps({ type: 'game', limit: 8, sort: 'newest' }),
-          fetchApps({ type: 'app', limit: 8, sort: 'newest' }),
-          fetchApps({ limit: 12, sort: 'newest' }),
+          fetchApps({ type: 'game', limit: 12, sort: 'newest' }),
+          fetchApps({ type: 'app', limit: 16, sort: 'newest' }),
+          fetchApps({ limit: 24, sort: 'newest' }),
           fetchApps({ tag: 'paid', limit: 4 }),
         ]);
 
@@ -82,9 +82,18 @@ export const HomeView: React.FC<HomeViewProps> = ({ settings, onSelectApp, onNav
               <Gamepad2 className="w-5 h-5 text-emerald-600" />
               <h2 className="text-base sm:text-lg font-extrabold text-slate-800 tracking-tight">{t('latestGames')}</h2>
             </div>
-            <button onClick={() => onNavigate('games')} className="flex items-center gap-0.5 text-xs sm:text-sm font-bold text-emerald-600 hover:underline cursor-pointer">
+            <a
+              href="/games"
+              onClick={(e) => {
+                if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                  e.preventDefault();
+                  onNavigate('games');
+                }
+              }}
+              className="flex items-center gap-0.5 text-xs sm:text-sm font-bold text-emerald-600 hover:underline cursor-pointer"
+            >
               <span>{t('more')}</span><ChevronRight className="w-4 h-4" />
-            </button>
+            </a>
           </div>
           <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-8 gap-3 sm:gap-4">
             {latestGames.map((game) => (
@@ -103,9 +112,18 @@ export const HomeView: React.FC<HomeViewProps> = ({ settings, onSelectApp, onNav
               <Grid className="w-5 h-5 text-emerald-600" />
               <h2 className="text-base sm:text-lg font-extrabold text-slate-800 tracking-tight">{t('latestApps')}</h2>
             </div>
-            <button onClick={() => onNavigate('apps')} className="flex items-center gap-0.5 text-xs sm:text-sm font-bold text-emerald-600 hover:underline cursor-pointer">
+            <a
+              href="/apps"
+              onClick={(e) => {
+                if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                  e.preventDefault();
+                  onNavigate('apps');
+                }
+              }}
+              className="flex items-center gap-0.5 text-xs sm:text-sm font-bold text-emerald-600 hover:underline cursor-pointer"
+            >
               <span>{t('more')}</span><ChevronRight className="w-4 h-4" />
-            </button>
+            </a>
           </div>
           <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-8 gap-3 sm:gap-4">
             {latestApps.map((app) => (
@@ -115,17 +133,29 @@ export const HomeView: React.FC<HomeViewProps> = ({ settings, onSelectApp, onNav
         </section>
       )}
 
-      {latestGames.length === 0 && latestApps.length === 0 && allRecent.length > 0 && (
+      {allRecent.length > 0 && (
         <section>
           <div className="flex items-center justify-between mb-3 px-1">
             <div className="flex items-center gap-2">
               <Sparkles className="w-5 h-5 text-emerald-600" />
               <h2 className="text-base sm:text-lg font-extrabold text-slate-800 tracking-tight">{t('featured')}</h2>
             </div>
+            <a
+              href="/browse"
+              onClick={(e) => {
+                if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                  e.preventDefault();
+                  onNavigate('browse');
+                }
+              }}
+              className="flex items-center gap-0.5 text-xs sm:text-sm font-bold text-emerald-600 hover:underline cursor-pointer"
+            >
+              <span>{t('more')}</span><ChevronRight className="w-4 h-4" />
+            </a>
           </div>
-          <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-8 gap-3 sm:gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
             {allRecent.map((app) => (
-              <AppCard key={app.id} app={app} variant="compact" onClick={() => onSelectApp(app.slug)} />
+              <AppCard key={app.id} app={app} variant="list" onClick={() => onSelectApp(app.slug)} />
             ))}
           </div>
         </section>
@@ -146,9 +176,18 @@ export const HomeView: React.FC<HomeViewProps> = ({ settings, onSelectApp, onNav
               <Flame className="w-5 h-5 text-rose-500 fill-rose-500" />
               <h2 className="text-base sm:text-lg font-extrabold text-slate-800 tracking-tight">{t('paidForYou')}</h2>
             </div>
-            <button onClick={() => onNavigate('games', 'paid')} className="flex items-center gap-0.5 text-xs sm:text-sm font-bold text-emerald-600 hover:underline cursor-pointer">
+            <a
+              href="/games"
+              onClick={(e) => {
+                if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                  e.preventDefault();
+                  onNavigate('games', 'paid');
+                }
+              }}
+              className="flex items-center gap-0.5 text-xs sm:text-sm font-bold text-emerald-600 hover:underline cursor-pointer"
+            >
               <span>{t('more')}</span><ChevronRight className="w-4 h-4" />
-            </button>
+            </a>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             {paidForYou.map((app) => (

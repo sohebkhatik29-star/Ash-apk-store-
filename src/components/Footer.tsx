@@ -40,28 +40,46 @@ export const Footer: React.FC<FooterProps> = ({ settings, onNavigate }) => {
             <h4 className="font-bold text-slate-800 dark:text-slate-200 text-sm mb-3">{t('aboutUs')}</h4>
             <ul className="space-y-2">
               <li>
-                <button
-                  onClick={() => onNavigate('about')}
+                <a
+                  href="/about"
+                  onClick={(e) => {
+                    if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                      e.preventDefault();
+                      onNavigate('about');
+                    }
+                  }}
                   className="hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors cursor-pointer"
                 >
                   {t('aboutUs')} {settings?.siteName || 'AshApk'}
-                </button>
+                </a>
               </li>
               <li>
-                <button
-                  onClick={() => onNavigate('faq')}
+                <a
+                  href="/faq"
+                  onClick={(e) => {
+                    if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                      e.preventDefault();
+                      onNavigate('faq');
+                    }
+                  }}
                   className="hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors cursor-pointer"
                 >
                   {t('installGuideTitle')}
-                </button>
+                </a>
               </li>
               <li>
-                <button
-                  onClick={() => onNavigate('dmca')}
+                <a
+                  href="/dmca"
+                  onClick={(e) => {
+                    if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                      e.preventDefault();
+                      onNavigate('dmca');
+                    }
+                  }}
                   className="hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors cursor-pointer"
                 >
                   {t('dmcaNotice')}
-                </button>
+                </a>
               </li>
               <li>
                 <a
@@ -79,36 +97,60 @@ export const Footer: React.FC<FooterProps> = ({ settings, onNavigate }) => {
             <h4 className="font-bold text-slate-800 dark:text-slate-200 text-sm mb-3">{t('usefulSections')}</h4>
             <ul className="space-y-2">
               <li>
-                <button
-                  onClick={() => onNavigate('home')}
+                <a
+                  href="/"
+                  onClick={(e) => {
+                    if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                      e.preventDefault();
+                      onNavigate('home');
+                    }
+                  }}
                   className="hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors cursor-pointer"
                 >
                   {t('navHome')}
-                </button>
+                </a>
               </li>
               <li>
-                <button
-                  onClick={() => onNavigate('apps')}
+                <a
+                  href="/apps"
+                  onClick={(e) => {
+                    if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                      e.preventDefault();
+                      onNavigate('apps');
+                    }
+                  }}
                   className="hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors cursor-pointer"
                 >
                   {t('navApps')}
-                </button>
+                </a>
               </li>
               <li>
-                <button
-                  onClick={() => onNavigate('games')}
+                <a
+                  href="/games"
+                  onClick={(e) => {
+                    if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                      e.preventDefault();
+                      onNavigate('games');
+                    }
+                  }}
                   className="hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors cursor-pointer"
                 >
                   {t('navGames')}
-                </button>
+                </a>
               </li>
               <li>
-                <button
-                  onClick={() => onNavigate('browse')}
+                <a
+                  href="/browse"
+                  onClick={(e) => {
+                    if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                      e.preventDefault();
+                      onNavigate('browse');
+                    }
+                  }}
                   className="hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors cursor-pointer"
                 >
                   {t('navCategories')}
-                </button>
+                </a>
               </li>
             </ul>
           </div>

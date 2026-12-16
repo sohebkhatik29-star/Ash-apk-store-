@@ -11,11 +11,20 @@ interface AppCardProps {
 export const AppCard: React.FC<AppCardProps> = ({ app, variant = 'compact', onClick }) => {
   const [imgError, setImgError] = useState(false);
   const fallbackIcon = 'https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?w=200&auto=format&fit=crop&q=80';
+  const appHref = `/app/${encodeURIComponent(app.slug)}`;
+
+  const handleLinkClick = (e: React.MouseEvent<HTMLAnchorElement>) => {
+    if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+      e.preventDefault();
+      onClick();
+    }
+  };
 
   if (variant === 'list') {
     return (
-      <div
-        onClick={onClick}
+      <a
+        href={appHref}
+        onClick={handleLinkClick}
         className="flex items-center justify-between p-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800/80 hover:border-emerald-500/50 hover:shadow-md transition-all cursor-pointer group"
       >
         <div className="flex items-center gap-3 min-w-0">
@@ -48,21 +57,22 @@ export const AppCard: React.FC<AppCardProps> = ({ app, variant = 'compact', onCl
 
         <div className="flex flex-col items-end gap-1 shrink-0 ml-2">
           <span className="text-xs text-slate-400 font-medium">{app.size}</span>
-          <button
+          <span
             aria-label={`Download ${app.title}`}
-            className="p-2 rounded-full bg-emerald-50 dark:bg-emerald-950 text-emerald-600 dark:text-emerald-400 group-hover:bg-emerald-600 group-hover:text-white transition-colors cursor-pointer"
+            className="p-2 rounded-full bg-emerald-50 dark:bg-emerald-950 text-emerald-600 dark:text-emerald-400 group-hover:bg-emerald-600 group-hover:text-white transition-colors"
           >
             <Download className="w-4 h-4" />
-          </button>
+          </span>
         </div>
-      </div>
+      </a>
     );
   }
 
   // Compact card (as seen in Latest Games / Latest Apps horizontal grid)
   return (
-    <div
-      onClick={onClick}
+    <a
+      href={appHref}
+      onClick={handleLinkClick}
       className="flex flex-col group cursor-pointer w-full text-left"
     >
       <div className="relative aspect-square w-full rounded-2xl overflow-hidden bg-slate-100 dark:bg-slate-800 border border-slate-200/70 dark:border-slate-800/70 group-hover:shadow-lg group-hover:border-emerald-500/50 transition-all">
@@ -109,6 +119,6 @@ export const AppCard: React.FC<AppCardProps> = ({ app, variant = 'compact', onCl
           <span className="truncate max-w-[60px]">{app.size}</span>
         </div>
       </div>
-    </div>
+    </a>
   );
 };

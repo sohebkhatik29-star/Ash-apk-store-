@@ -146,10 +146,15 @@ function buildAppSeo(appItem: AppItem, origin: string, siteName: string): Resolv
     .filter((u): u is string => Boolean(u))
     .slice(0, 4);
 
-  const jsonLd: Record<string, unknown> = {
-    '@context': 'https://schema.org',
+  const hasApkLabel = /\b(mod\s*)?apk\b/i.test(appItem.title);
+  const schemaAppName = hasApkLabel
+    ? appItem.title
+    : `${appItem.title}${appItem.isMod ? ' MOD APK' : ' APK'}`;
+
+  const softwareSchema: Record<string, unknown> = {
     '@type': 'SoftwareApplication',
-    name: `${appItem.title}${appItem.isMod ? ' MOD APK' : ' APK'}`,
+    '@id': `${canonicalUrl}#software`,
+    name: schemaAppName,
     operatingSystem: 'ANDROID',
     inLanguage: 'en-US',
     applicationCategory: appItem.type === 'game' ? 'GameApplication' : 'UtilitiesApplication',
@@ -183,13 +188,13 @@ function buildAppSeo(appItem: AppItem, origin: string, siteName: string): Resolv
   };
 
   if (imageUrl || iconUrl) {
-    jsonLd.image = imageUrl || iconUrl;
+    softwareSchema.image = imageUrl || iconUrl;
   }
   if (screenshotUrls.length > 0) {
-    jsonLd.screenshot = screenshotUrls;
+    softwareSchema.screenshot = screenshotUrls;
   }
   if (appItem.rating > 0) {
-    jsonLd.aggregateRating = {
+    softwareSchema.aggregateRating = {
       '@type': 'AggregateRating',
       ratingValue: Number(appItem.rating).toFixed(1),
       ratingCount: Math.max(1, Number(appItem.totalRatings) || 1),
@@ -198,8 +203,56 @@ function buildAppSeo(appItem: AppItem, origin: string, siteName: string): Resolv
     };
   }
 
+  const faqEntries: Array<{ q: string; a: string }> = [
+    {
+      q: `How to download and install ${appItem.title} on Android?`,
+      a: `Download the ${appItem.size} ${appItem.version} installer from ${siteName}, allow Install Unknown Apps in Android settings if asked, and open the file to install.`,
+    },
+    {
+      q: `Is ${appItem.title} ${appItem.version} safe to download from ${siteName}?`,
+      a: `Yes, ${appItem.title} ${appItem.version} (${appItem.size}) is verified before publishing on ${siteName} and supports ${appItem.minAndroid}.`,
+    },
+  ];
+  if (appItem.modFeatures) {
+    faqEntries.push({
+      q: `What features are included in ${appItem.title}?`,
+      a: appItem.modFeatures,
+    });
+  }
+
+  const jsonLd: Record<string, unknown> = {
+    '@context': 'https://schema.org',
+    '@graph': [
+      softwareSchema,
+      {
+        '@type': 'BreadcrumbList',
+        itemListElement: [
+          { '@type': 'ListItem', position: 1, name: 'Home', item: `${origin}/` },
+          {
+            '@type': 'ListItem',
+            position: 2,
+            name: appItem.category || (appItem.type === 'game' ? 'Games' : 'Apps'),
+            item: `${origin}/${appItem.type === 'game' ? 'games' : 'apps'}`,
+          },
+          { '@type': 'ListItem', position: 3, name: appItem.title, item: canonicalUrl },
+        ],
+      },
+      {
+        '@type': 'FAQPage',
+        mainEntity: faqEntries.map((item) => ({
+          '@type': 'Question',
+          name: item.q,
+          acceptedAnswer: {
+            '@type': 'Answer',
+            text: item.a,
+          },
+        })),
+      },
+    ],
+  };
+
   const seoTitlesListHtml = (appItem.seoTitles || []).length
-    ? `<h2>Popular Search Titles</h2><ul>${(appItem.seoTitles || []).slice(0, 50).map((t) => `<li>${escapeHtml(t)}</li>`).join('')}</ul>`
+    ? `<h2>Popular Search Titles</h2><ul>${(appItem.seoTitles || []).slice(0, 20).map((t) => `<li>${escapeHtml(t)}</li>`).join('')}</ul>`
     : '';
   const hashtagsHtml = (appItem.hashtags || []).length
     ? `<p>${escapeHtml((appItem.hashtags || []).join(' '))}</p>`
@@ -473,13 +526,15 @@ function formatSitemapDate(raw?: string): string {
 
 export function buildSitemapXml(origin: string): string {
   const data = db.getData();
-  const urls: Array<{ loc: string; lastmod?: string; changefreq: string; priority: string }> = [
+  const urls: Array<{ loc: string; lastmod?: string; changefreq: string; priority: string; imageUrl?: string; imageTitle?: string }> = [
     { loc: `${origin}/`, changefreq: 'daily', priority: '1.0' },
     { loc: `${origin}/games`, changefreq: 'daily', priority: '0.8' },
     { loc: `${origin}/apps`, changefreq: 'daily', priority: '0.8' },
     { loc: `${origin}/browse`, changefreq: 'daily', priority: '0.7' },
+    { loc: `${origin}/collections`, changefreq: 'weekly', priority: '0.6' },
     { loc: `${origin}/about`, changefreq: 'monthly', priority: '0.4' },
     { loc: `${origin}/faq`, changefreq: 'monthly', priority: '0.4' },
+    { loc: `${origin}/dmca`, changefreq: 'monthly', priority: '0.3' },
   ];
 
   const seenLocs = new Set(urls.map((u) => u.loc));
@@ -489,20 +544,26 @@ export function buildSitemapXml(origin: string): string {
     const loc = `${origin}/app/${encodeURIComponent(appItem.slug)}`;
     if (seenLocs.has(loc)) continue;
     seenLocs.add(loc);
+    const imgUrl = toAbsoluteUrl(origin, appItem.icon || appItem.banner);
     urls.push({
       loc,
       lastmod: formatSitemapDate(appItem.updatedAt || appItem.createdAt),
       changefreq: 'weekly',
       priority: '0.9',
+      imageUrl: imgUrl,
+      imageTitle: appItem.title,
     });
   }
 
   const entries = urls
     .map((u) => {
       const lastmodTag = u.lastmod ? `<lastmod>${escapeXml(u.lastmod)}</lastmod>` : '';
-      return `  <url><loc>${escapeXml(u.loc)}</loc>${lastmodTag}<changefreq>${u.changefreq}</changefreq><priority>${u.priority}</priority></url>`;
+      const imageTag = u.imageUrl
+        ? `<image:image><image:loc>${escapeXml(u.imageUrl)}</image:loc>${u.imageTitle ? `<image:title>${escapeXml(u.imageTitle)}</image:title>` : ''}</image:image>`
+        : '';
+      return `  <url><loc>${escapeXml(u.loc)}</loc>${lastmodTag}<changefreq>${u.changefreq}</changefreq><priority>${u.priority}</priority>${imageTag}</url>`;
     })
     .join('\n');
 
-  return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${entries}\n</urlset>\n`;
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">\n${entries}\n</urlset>\n`;
 }
