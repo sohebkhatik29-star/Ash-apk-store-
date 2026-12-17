@@ -198,7 +198,13 @@ function buildTelegramChannelCaption(
   const catTag = toTelegramHashtag(appItem.category || 'Android', 'Android');
   const appPageUrl = `${origin.replace(/\/+$/, '')}/app/${encodeURIComponent(appItem.slug)}`;
 
-  const modRaw = String(appItem.modFeatures || '').trim();
+  const modRaw = String(appItem.modFeatures || '')
+    .split(/\r?\n+/)
+    .map((line) => line.replace(/^[\s•\-*]+/, '').trim())
+    .filter((line) => line && !/^note:/i.test(line))
+    .join(', ')
+    .replace(/\s+/g, ' ')
+    .trim();
   const modText = modRaw || (appItem.isMod ? 'MOD / Premium Unlocked' : '');
 
   const rawShort = String(appItem.shortDescription || '')
@@ -227,22 +233,34 @@ function buildTelegramChannelCaption(
     return lines.join('\n');
   };
 
-  const plainLen = (html: string) => html.replace(/<[^>]+>/g, '').length;
+  const plainLen = (html: string) =>
+    html
+      .replace(/<[^>]+>/g, '')
+      .replace(/&amp;/g, '&')
+      .replace(/&lt;/g, '<')
+      .replace(/&gt;/g, '>').length;
 
   let curShort = includeShort ? rawShort : '';
   let curMod = modText;
   let caption = makeCaption(curShort, curMod);
 
-  // Telegram sendPhoto caption entity-free text limit is 1024 chars
-  if (plainLen(caption) > 990 && curShort) {
-    const maxShort = Math.max(80, 990 - plainLen(makeCaption('', curMod)) - 3);
-    curShort = curShort.length > maxShort ? `${curShort.slice(0, maxShort).trim()}...` : curShort;
-    caption = makeCaption(curShort, curMod);
+  // Telegram sendPhoto caption limit is 1024 UTF-16 code units — keep safe margin <= 940
+  if (plainLen(caption) > 940 && curMod) {
+    const availForMod = Math.max(80, 940 - plainLen(makeCaption(curShort, '')) - 3);
+    if (curMod.length > availForMod) {
+      curMod = `${curMod.slice(0, availForMod).trim()}...`;
+      caption = makeCaption(curShort, curMod);
+    }
   }
-  if (plainLen(caption) > 990 && curMod) {
-    const maxMod = Math.max(60, 990 - plainLen(makeCaption(curShort, '')) - 3);
-    curMod = curMod.length > maxMod ? `${curMod.slice(0, maxMod).trim()}...` : curMod;
-    caption = makeCaption(curShort, curMod);
+  if (plainLen(caption) > 940 && curShort) {
+    const availForShort = Math.max(60, 940 - plainLen(makeCaption('', curMod)) - 3);
+    if (curShort.length > availForShort) {
+      curShort = `${curShort.slice(0, availForShort).trim()}...`;
+      caption = makeCaption(curShort, curMod);
+    }
+  }
+  if (plainLen(caption) > 980) {
+    caption = makeCaption(curShort.slice(0, 120), curMod.slice(0, 120));
   }
 
   return caption;
@@ -361,7 +379,7 @@ export async function postAppAnnouncementToTelegramChannel(
   }
   recentChannelPosts.set(dedupeKey, now);
 
-  const origin = opts?.origin || getSiteOrigin();
+  const origin = (opts?.origin || getSiteOrigin()).replace(/\/+$/, '');
   const caption = buildTelegramChannelCaption(appItem, origin, { isUpdate: opts?.isUpdate });
 
   const mediaCandidates: Array<{ url: string; mode: 'photo-banner' | 'photo-icon' }> = [];
@@ -376,16 +394,65 @@ export async function postAppAnnouncementToTelegramChannel(
 
   let lastError = '';
 
+  const trySendRemoteOrProxyPhoto = async (
+    imageUrl: string,
+    mode: 'photo-banner' | 'photo-icon'
+  ): Promise<{ ok: boolean; fatal?: boolean; messageId?: number; error?: string }> => {
+    const directRes = await callTelegramBotApi(token, 'sendPhoto', {
+      chat_id: channelId,
+      photo: imageUrl,
+      caption,
+      parse_mode: 'HTML',
+    });
+    if (directRes.ok && directRes.result?.message_id) {
+      return { ok: true, messageId: Number(directRes.result.message_id) };
+    }
+    const errDesc = directRes.description || 'Remote URL photo rejected by Telegram';
+    if (isFatalTelegramChatError(errDesc)) {
+      return { ok: false, fatal: true, error: errDesc };
+    }
+
+    try {
+      const imgRes = await fetch(imageUrl, { signal: AbortSignal.timeout(8000) });
+      if (imgRes.ok) {
+        const arrBuf = await imgRes.arrayBuffer();
+        if (arrBuf.byteLength > 0 && arrBuf.byteLength <= 8 * 1024 * 1024) {
+          const contentType = imgRes.headers.get('content-type') || 'image/jpeg';
+          const ext = contentType.includes('png') ? 'png' : contentType.includes('webp') ? 'webp' : 'jpg';
+          const form = new FormData();
+          form.append('chat_id', channelId);
+          form.append('photo', new Blob([arrBuf], { type: contentType }), `cover.${ext}`);
+          form.append('caption', caption);
+          form.append('parse_mode', 'HTML');
+
+          const uploadRes = await callTelegramBotApi(token, 'sendPhoto', form, 25000);
+          if (uploadRes.ok && uploadRes.result?.message_id) {
+            return { ok: true, messageId: Number(uploadRes.result.message_id) };
+          }
+          if (isFatalTelegramChatError(uploadRes.description)) {
+            return { ok: false, fatal: true, error: uploadRes.description };
+          }
+          return { ok: false, error: uploadRes.description || errDesc };
+        }
+      }
+    } catch {
+      // fall through
+    }
+    return { ok: false, error: errDesc };
+  };
+
   for (const candidate of mediaCandidates) {
     const rawUrl = candidate.url;
-    // 1. Local uploaded asset (/uploads/...)
-    if (rawUrl.startsWith('/uploads/') || rawUrl.startsWith('uploads/')) {
+    const isWebp = /\.webp(\?|$)/i.test(rawUrl);
+
+    // 1. Local uploaded asset (/uploads/...) — skip raw WebP send because Telegram sendPhoto often rejects WebP
+    if ((rawUrl.startsWith('/uploads/') || rawUrl.startsWith('uploads/')) && !isWebp) {
       const localPath = await resolveLocalImagePathForTelegram(rawUrl);
       if (localPath) {
         try {
           const buf = await fs.promises.readFile(localPath);
           const ext = path.extname(localPath).toLowerCase() || '.jpg';
-          const mime = ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg';
+          const mime = ext === '.png' ? 'image/png' : 'image/jpeg';
           const form = new FormData();
           form.append('chat_id', channelId);
           form.append('photo', new Blob([buf], { type: mime }), path.basename(localPath));
@@ -410,76 +477,54 @@ export async function postAppAnnouncementToTelegramChannel(
           if (isFatalTelegramChatError(lastError)) {
             return { ok: false, channelId, error: lastError };
           }
-          continue;
         } catch (err: any) {
           lastError = err?.message || 'Failed reading local image';
-          continue;
         }
       }
     }
 
-    // 2. Absolute HTTP(S) URL
-    if (rawUrl.startsWith('http://') || rawUrl.startsWith('https://')) {
-      const directRes = await callTelegramBotApi(token, 'sendPhoto', {
-        chat_id: channelId,
-        photo: rawUrl,
-        caption,
-        parse_mode: 'HTML',
-      });
-      if (directRes.ok && directRes.result?.message_id) {
-        db.logActivity(
-          'TELEGRAM_CHANNEL_POST',
-          `Posted ${appItem.title} (${candidate.mode}) to ${channelId}`,
-          'telegram-channel'
-        );
-        return {
-          ok: true,
-          mode: candidate.mode,
-          channelId,
-          messageId: Number(directRes.result.message_id),
-        };
-      }
-      lastError = directRes.description || 'Remote URL photo rejected by Telegram';
-      if (isFatalTelegramChatError(lastError)) {
-        return { ok: false, channelId, error: lastError };
-      }
-
-      // Fallback: download image server-side and upload as multipart blob
-      try {
-        const imgRes = await fetch(rawUrl, { signal: AbortSignal.timeout(8000) });
-        if (imgRes.ok) {
-          const arrBuf = await imgRes.arrayBuffer();
-          if (arrBuf.byteLength > 0 && arrBuf.byteLength <= 8 * 1024 * 1024) {
-            const contentType = imgRes.headers.get('content-type') || 'image/jpeg';
-            const ext = contentType.includes('png') ? 'png' : contentType.includes('webp') ? 'webp' : 'jpg';
-            const form = new FormData();
-            form.append('chat_id', channelId);
-            form.append('photo', new Blob([arrBuf], { type: contentType }), `cover.${ext}`);
-            form.append('caption', caption);
-            form.append('parse_mode', 'HTML');
-
-            const uploadRes = await callTelegramBotApi(token, 'sendPhoto', form, 25000);
-            if (uploadRes.ok && uploadRes.result?.message_id) {
-              db.logActivity(
-                'TELEGRAM_CHANNEL_POST',
-                `Posted ${appItem.title} (${candidate.mode}) to ${channelId}`,
-                'telegram-channel'
-              );
-              return {
-                ok: true,
-                mode: candidate.mode,
-                channelId,
-                messageId: Number(uploadRes.result.message_id),
-              };
-            }
-            lastError = uploadRes.description || lastError;
-            if (isFatalTelegramChatError(lastError)) {
-              return { ok: false, channelId, error: lastError };
-            }
-          }
+    // 2. For WebP images (or public http URLs), convert WebP -> JPEG via wsrv.nl if publicly reachable, else send URL
+    const absUrl = rawUrl.startsWith('/') ? `${origin}${rawUrl}` : rawUrl;
+    if (absUrl.startsWith('http://') || absUrl.startsWith('https://')) {
+      if (isWebp && !absUrl.includes('localhost') && !absUrl.includes('127.0.0.1')) {
+        const jpgProxyUrl = `https://wsrv.nl/?url=${encodeURIComponent(absUrl)}&output=jpg`;
+        const webpAttempt = await trySendRemoteOrProxyPhoto(jpgProxyUrl, candidate.mode);
+        if (webpAttempt.ok && webpAttempt.messageId) {
+          db.logActivity(
+            'TELEGRAM_CHANNEL_POST',
+            `Posted ${appItem.title} (${candidate.mode}) to ${channelId}`,
+            'telegram-channel'
+          );
+          return {
+            ok: true,
+            mode: candidate.mode,
+            channelId,
+            messageId: webpAttempt.messageId,
+          };
         }
-      } catch {
-        // try next candidate or text fallback
+        if (webpAttempt.fatal) {
+          return { ok: false, channelId, error: webpAttempt.error };
+        }
+        lastError = webpAttempt.error || lastError;
+      } else if (!isWebp) {
+        const remoteAttempt = await trySendRemoteOrProxyPhoto(absUrl, candidate.mode);
+        if (remoteAttempt.ok && remoteAttempt.messageId) {
+          db.logActivity(
+            'TELEGRAM_CHANNEL_POST',
+            `Posted ${appItem.title} (${candidate.mode}) to ${channelId}`,
+            'telegram-channel'
+          );
+          return {
+            ok: true,
+            mode: candidate.mode,
+            channelId,
+            messageId: remoteAttempt.messageId,
+          };
+        }
+        if (remoteAttempt.fatal) {
+          return { ok: false, channelId, error: remoteAttempt.error };
+        }
+        lastError = remoteAttempt.error || lastError;
       }
     }
   }

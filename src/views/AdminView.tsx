@@ -344,13 +344,31 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigateHome, onSelectAp
         ...(isCreatingApp ? {} : { postToChannel: postUpdateToChannel }),
       };
       if (isCreatingApp) {
-        const created = await adminCreateApp(payload);
-        setAppsList((prev) => [created, ...prev]);
-        showToast(`"${created.title}" created!`);
+        const res = (await adminCreateApp(payload)) as AppItem & { _telegramPost?: any };
+        const tg = res._telegramPost;
+        const cleanApp = { ...res };
+        delete (cleanApp as any)._telegramPost;
+        setAppsList((prev) => [cleanApp, ...prev]);
+        if (tg?.ok) {
+          showToast(`"${cleanApp.title}" created & posted to Telegram (${tg.mode})!`);
+        } else if (tg && !tg.skipped && tg.error) {
+          showToast(`Created! Telegram error: ${tg.error}`, 'error');
+        } else {
+          showToast(`"${cleanApp.title}" created!`);
+        }
       } else if (editingApp.id) {
-        const updated = await adminUpdateApp(editingApp.id, payload);
-        setAppsList((prev) => prev.map((a) => (a.id === editingApp.id ? updated : a)));
-        showToast(`"${updated.title}" updated!`);
+        const res = (await adminUpdateApp(editingApp.id, payload)) as AppItem & { _telegramPost?: any };
+        const tg = res._telegramPost;
+        const cleanApp = { ...res };
+        delete (cleanApp as any)._telegramPost;
+        setAppsList((prev) => prev.map((a) => (a.id === editingApp.id ? cleanApp : a)));
+        if (tg?.ok) {
+          showToast(`"${cleanApp.title}" updated & posted to Telegram!`);
+        } else if (tg && !tg.skipped && tg.error) {
+          showToast(`Updated! Telegram error: ${tg.error}`, 'error');
+        } else {
+          showToast(`"${cleanApp.title}" updated!`);
+        }
       }
       setEditingApp(null);
       setIsCreatingApp(false);

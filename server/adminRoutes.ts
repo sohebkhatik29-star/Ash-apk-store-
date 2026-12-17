@@ -256,13 +256,20 @@ export function setupAdminRoutes(app: Express, uploadsDir: string) {
     data.apps.unshift(newApp);
     db.save();
     db.logActivity('CREATE_APP', `Created app: ${newApp.title}`, req.user?.username || 'admin');
+    let telegramPost: Record<string, any> | undefined;
     if (newApp.status === 'published') {
       const origin = resolveRequestOrigin(req);
-      void postAppAnnouncementToTelegramChannel(newApp, { origin, isUpdate: false }).catch((err) => {
-        console.warn('[AshApk] Auto Telegram channel post failed:', err?.message || err);
-      });
+      telegramPost = await Promise.race([
+        postAppAnnouncementToTelegramChannel(newApp, { origin, isUpdate: false }).catch((err: any) => ({
+          ok: false,
+          error: err?.message || 'Telegram post failed',
+        })),
+        new Promise<{ ok: false; skipped: true; error: string }>((resolve) =>
+          setTimeout(() => resolve({ ok: false, skipped: true, error: 'Posting in background...' }), 6500)
+        ),
+      ]);
     }
-    res.status(201).json(newApp);
+    res.status(201).json(telegramPost ? { ...newApp, _telegramPost: telegramPost } : newApp);
   });
 
   app.post('/api/admin/ai-seo', requireAdminAuth, express.json(), async (req: AuthRequest, res: Response) => {
@@ -295,7 +302,7 @@ export function setupAdminRoutes(app: Express, uploadsDir: string) {
     }
   });
 
-  app.put('/api/admin/apps/:id', requireAdminAuth, (req: AuthRequest, res: Response) => {
+  app.put('/api/admin/apps/:id', requireAdminAuth, async (req: AuthRequest, res: Response) => {
     const data = db.getData();
     const index = data.apps.findIndex((a: any) => a.id === req.params.id);
     if (index === -1) return res.status(404).json({ error: 'App not found' });
@@ -331,17 +338,24 @@ export function setupAdminRoutes(app: Express, uploadsDir: string) {
     db.logActivity('UPDATE_APP', `Updated app: ${updated.title}`, req.user?.username || 'admin');
     const publishedNow = existing.status !== 'published' && updated.status === 'published';
     const explicitChannelPost = Boolean(raw.postToChannel);
+    let telegramPost: Record<string, any> | undefined;
     if (updated.status === 'published' && (publishedNow || explicitChannelPost)) {
       const origin = resolveRequestOrigin(req);
-      void postAppAnnouncementToTelegramChannel(updated, {
-        origin,
-        isUpdate: !publishedNow,
-        force: explicitChannelPost,
-      }).catch((err) => {
-        console.warn('[AshApk] Auto Telegram channel post on update failed:', err?.message || err);
-      });
+      telegramPost = await Promise.race([
+        postAppAnnouncementToTelegramChannel(updated, {
+          origin,
+          isUpdate: !publishedNow,
+          force: explicitChannelPost,
+        }).catch((err: any) => ({
+          ok: false,
+          error: err?.message || 'Telegram post failed',
+        })),
+        new Promise<{ ok: false; skipped: true; error: string }>((resolve) =>
+          setTimeout(() => resolve({ ok: false, skipped: true, error: 'Posting in background...' }), 6500)
+        ),
+      ]);
     }
-    res.json(updated);
+    res.json(telegramPost ? { ...updated, _telegramPost: telegramPost } : updated);
   });
 
   app.post('/api/admin/apps/:id/post-telegram', requireAdminAuth, express.json(), async (req: AuthRequest, res: Response) => {
