@@ -9,7 +9,7 @@ import express from 'express';
 import { db } from './db.js';
 import { requireAdminAuth, AuthRequest } from './auth.js';
 import { saveFileToGridFS } from './fileStorage.js';
-import { mirrorUploadToTelegramCloud } from './telegramBot.js';
+import { mirrorUploadToTelegramCloud, postAppAnnouncementToTelegramChannel } from './telegramBot.js';
 import { resolveRequestOrigin } from './seo.js';
 import { AppItem, DownloadLink } from '../src/types.js';
 
@@ -647,8 +647,14 @@ export function setupGptRoutes(app: Express, uploadsDir: string) {
 
     const origin = resolveRequestOrigin(req);
     const appPageUrl = `${origin}/app/${encodeURIComponent(savedApp.slug)}`;
+    const isUpdate = existingIndex !== -1;
 
     if (pendingDownloads.length === 0) {
+      if (savedApp.status === 'published') {
+        void postAppAnnouncementToTelegramChannel(savedApp, { origin, isUpdate }).catch((err) => {
+          console.warn('[AshApk] Auto Telegram channel post (GPT) failed:', err?.message || err);
+        });
+      }
       return res.status(201).json({
         success: true,
         appId: savedApp.id,
@@ -702,12 +708,18 @@ export function setupGptRoutes(app: Express, uploadsDir: string) {
         }
 
         await db.saveAndSync();
+        const latestApp = db.getData().apps.find((a) => a.id === savedApp.id) || savedApp;
+        if (latestApp.status === 'published') {
+          await postAppAnnouncementToTelegramChannel(latestApp, { origin, isUpdate }).catch((err) => {
+            console.warn('[AshApk] Auto Telegram channel post (GPT bg) failed:', err?.message || err);
+          });
+        }
         gptJobs.set(jobId, {
           jobId,
           appId: savedApp.id,
           appSlug: savedApp.slug,
           status: 'done',
-          message: 'All files downloaded and backed up permanently to Telegram Cloud.',
+          message: 'All files downloaded, backed up to Telegram Cloud, and announced to channel.',
           updatedAt: new Date().toISOString(),
         });
       } catch (err: any) {

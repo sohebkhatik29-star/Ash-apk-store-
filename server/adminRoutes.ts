@@ -12,9 +12,12 @@ import {
   getTelegramBotStatusInfo,
   mirrorUploadToTelegramCloud,
   getCloudSyncStatus,
+  postAppAnnouncementToTelegramChannel,
+  normalizeTelegramChannelTarget,
 } from './telegramBot.js';
 import { saveFileToGridFS } from './fileStorage.js';
 import { generateAppSeoWithGemini } from './aiSeo.js';
+import { resolveRequestOrigin } from './seo.js';
 
 function mirrorUploadToTelegramBg(filePath: string, filename: string, originalName?: string) {
   const caption = originalName ? `☁️ ${originalName}` : undefined;
@@ -253,6 +256,12 @@ export function setupAdminRoutes(app: Express, uploadsDir: string) {
     data.apps.unshift(newApp);
     db.save();
     db.logActivity('CREATE_APP', `Created app: ${newApp.title}`, req.user?.username || 'admin');
+    if (newApp.status === 'published') {
+      const origin = resolveRequestOrigin(req);
+      void postAppAnnouncementToTelegramChannel(newApp, { origin, isUpdate: false }).catch((err) => {
+        console.warn('[AshApk] Auto Telegram channel post failed:', err?.message || err);
+      });
+    }
     res.status(201).json(newApp);
   });
 
@@ -320,7 +329,35 @@ export function setupAdminRoutes(app: Express, uploadsDir: string) {
     data.apps[index] = updated;
     db.save();
     db.logActivity('UPDATE_APP', `Updated app: ${updated.title}`, req.user?.username || 'admin');
+    const publishedNow = existing.status !== 'published' && updated.status === 'published';
+    const explicitChannelPost = Boolean(raw.postToChannel);
+    if (updated.status === 'published' && (publishedNow || explicitChannelPost)) {
+      const origin = resolveRequestOrigin(req);
+      void postAppAnnouncementToTelegramChannel(updated, {
+        origin,
+        isUpdate: !publishedNow,
+        force: explicitChannelPost,
+      }).catch((err) => {
+        console.warn('[AshApk] Auto Telegram channel post on update failed:', err?.message || err);
+      });
+    }
     res.json(updated);
+  });
+
+  app.post('/api/admin/apps/:id/post-telegram', requireAdminAuth, express.json(), async (req: AuthRequest, res: Response) => {
+    const data = db.getData();
+    const targetApp = data.apps.find((a: any) => a.id === req.params.id);
+    if (!targetApp) return res.status(404).json({ error: 'App not found' });
+    const origin = resolveRequestOrigin(req);
+    const result = await postAppAnnouncementToTelegramChannel(targetApp, {
+      origin,
+      isUpdate: Boolean(req.body?.isUpdate),
+      force: true,
+    });
+    if (!result.ok) {
+      return res.status(400).json({ error: result.error || 'Failed to post to Telegram channel', ...result });
+    }
+    res.json(result);
   });
 
   app.delete('/api/admin/apps/:id', requireAdminAuth, (req: AuthRequest, res: Response) => {
@@ -427,6 +464,10 @@ export function setupAdminRoutes(app: Express, uploadsDir: string) {
       if (typeof body[key] === 'string') {
         body[key] = body[key].trim();
       }
+    }
+    if (typeof body.telegramChannelId === 'string') {
+      const rawCh = body.telegramChannelId.trim();
+      body.telegramChannelId = rawCh ? normalizeTelegramChannelTarget(rawCh) || rawCh : '';
     }
     if (
       body.telegramBotToken !== undefined &&

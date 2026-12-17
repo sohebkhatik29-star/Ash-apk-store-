@@ -102,6 +102,412 @@ function getSiteOrigin(): string {
   return raw.replace(/\/+$/, '');
 }
 
+const recentChannelPosts = new Map<string, number>();
+
+export function normalizeTelegramChannelTarget(raw?: string): string {
+  const s = String(raw || '').trim();
+  if (!s) return '';
+
+  // Private channel post link: https://t.me/c/1234567890/5 -> -1001234567890
+  const privatePostMatch = s.match(/(?:https?:\/\/)?t\.me\/c\/(\d+)(?:\/\d+)?/i);
+  if (privatePostMatch) {
+    return `-100${privatePostMatch[1]}`;
+  }
+
+  // Invite links cannot be used directly with Bot API sendPhoto/sendMessage
+  if (/(?:https?:\/\/)?t\.me\/(?:\+|joinchat\/)/i.test(s)) {
+    return '';
+  }
+
+  // Public channel link: https://t.me/channelname -> @channelname
+  const publicUrlMatch = s.match(/(?:https?:\/\/)?t\.me\/([a-zA-Z0-9_]{4,})(?:\/\d+)?\/?$/i);
+  if (publicUrlMatch) {
+    return `@${publicUrlMatch[1]}`;
+  }
+
+  if (/^-?\d+$/.test(s)) {
+    return s;
+  }
+  if (s.startsWith('@')) {
+    return s;
+  }
+  if (/^[a-zA-Z][a-zA-Z0-9_]{3,}$/.test(s)) {
+    return `@${s}`;
+  }
+  return s;
+}
+
+export function resolveTelegramAnnouncementChannelId(override?: string): string {
+  if (override) {
+    const norm = normalizeTelegramChannelTarget(override);
+    if (norm) return norm;
+  }
+  const settings = db.getData().settings;
+  const candidates = [
+    process.env.TELEGRAM_CHANNEL_ID,
+    settings.telegramChannelId,
+    settings.telegramStorageChannelId,
+    settings.telegramUrl,
+  ];
+  for (const c of candidates) {
+    const norm = normalizeTelegramChannelTarget(c);
+    if (norm) return norm;
+  }
+  return '';
+}
+
+function escapeTelegramHtml(val: unknown): string {
+  return String(val ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+function toTelegramHashtag(raw: string, fallback: string): string {
+  const cleaned = String(raw || '')
+    .replace(/[^a-zA-Z0-9_]+/g, ' ')
+    .trim()
+    .split(/\s+/)
+    .map((part) => (part ? part[0].toUpperCase() + part.slice(1) : ''))
+    .join('');
+  return `#${cleaned || fallback}`;
+}
+
+function detectApkFormatLabel(appItem: AppItem): string {
+  const link = appItem.downloadLinks?.[0];
+  const probe = `${link?.storedFilename || ''} ${link?.url || ''} ${link?.title || ''}`.toLowerCase();
+  if (probe.includes('.xapk') || probe.includes('xapk')) return 'XAPK FILE';
+  if (probe.includes('.apks') || probe.includes('apks')) return 'APKS FILE';
+  if (probe.includes('.zip') || probe.includes('zip')) return 'ZIP FILE';
+  if (probe.includes('.obb') || probe.includes('obb')) return 'APK + OBB';
+  return 'APK FILE';
+}
+
+function buildTelegramChannelCaption(
+  appItem: AppItem,
+  origin: string,
+  opts?: { isUpdate?: boolean }
+): string {
+  const badge = opts?.isUpdate ? 'UPDATE' : 'NEW';
+  const title = escapeTelegramHtml(appItem.title.trim());
+  const rawPub = String(appItem.developer || 'AshApk').replace(/^#+/, '').trim();
+  const publisherTag = `#${escapeTelegramHtml(rawPub || 'AshApk')}`;
+  const version = escapeTelegramHtml(String(appItem.version || 'v1.0.0').replace(/^v+/i, '').trim() || '1.0.0');
+  const formatLabel = detectApkFormatLabel(appItem);
+  const typeTag = appItem.type === 'app' ? '#App' : '#Game';
+  const catTag = toTelegramHashtag(appItem.category || 'Android', 'Android');
+  const appPageUrl = `${origin.replace(/\/+$/, '')}/app/${encodeURIComponent(appItem.slug)}`;
+
+  const modRaw = String(appItem.modFeatures || '').trim();
+  const modText = modRaw || (appItem.isMod ? 'MOD / Premium Unlocked' : '');
+
+  const rawShort = String(appItem.shortDescription || '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const includeShort = Boolean(rawShort && rawShort.toLowerCase() !== appItem.title.trim().toLowerCase());
+
+  const makeCaption = (shortSlice: string, modSlice: string) => {
+    const lines: string[] = [
+      `🔄 <b>[${badge}]</b> 🔄`,
+      `- Title: <b>${title}</b>`,
+      `- Publisher: ${publisherTag}`,
+      `- Version: ${version}`,
+      `- Format: ${formatLabel}`,
+      `- Category: ${typeTag} ${catTag}`,
+    ];
+    if (shortSlice) {
+      lines.push(`- Short Info: ${escapeTelegramHtml(shortSlice)}`);
+    }
+    if (modSlice) {
+      lines.push(`- Mod Info: - <i>${escapeTelegramHtml(modSlice)}</i>`);
+    }
+    lines.push('');
+    lines.push('<b>Download Fast: ⬇️</b>');
+    lines.push(`➡️ ${escapeTelegramHtml(appPageUrl)}`);
+    return lines.join('\n');
+  };
+
+  const plainLen = (html: string) => html.replace(/<[^>]+>/g, '').length;
+
+  let curShort = includeShort ? rawShort : '';
+  let curMod = modText;
+  let caption = makeCaption(curShort, curMod);
+
+  // Telegram sendPhoto caption entity-free text limit is 1024 chars
+  if (plainLen(caption) > 990 && curShort) {
+    const maxShort = Math.max(80, 990 - plainLen(makeCaption('', curMod)) - 3);
+    curShort = curShort.length > maxShort ? `${curShort.slice(0, maxShort).trim()}...` : curShort;
+    caption = makeCaption(curShort, curMod);
+  }
+  if (plainLen(caption) > 990 && curMod) {
+    const maxMod = Math.max(60, 990 - plainLen(makeCaption(curShort, '')) - 3);
+    curMod = curMod.length > maxMod ? `${curMod.slice(0, maxMod).trim()}...` : curMod;
+    caption = makeCaption(curShort, curMod);
+  }
+
+  return caption;
+}
+
+async function resolveLocalImagePathForTelegram(rawUrl: string): Promise<string | null> {
+  const clean = String(rawUrl || '').split('?')[0].trim();
+  if (!clean.startsWith('/uploads/') && !clean.startsWith('uploads/')) {
+    return null;
+  }
+  const filename = path.basename(clean);
+  if (!filename) return null;
+  const destPath = path.join(getUploadsDir(), filename);
+  if (fs.existsSync(destPath) && fs.statSync(destPath).size > 0) {
+    return destPath;
+  }
+  const fromGrid = await restoreFileFromGridFS(filename, destPath).catch(() => false);
+  if (fromGrid && fs.existsSync(destPath) && fs.statSync(destPath).size > 0) {
+    return destPath;
+  }
+  const tgMeta = db.getTelegramFile(filename);
+  if (tgMeta) {
+    const fromTg = await recoverTelegramFileToDisk(tgMeta, destPath).catch(() => false);
+    if (fromTg && fs.existsSync(destPath) && fs.statSync(destPath).size > 0) {
+      return destPath;
+    }
+  }
+  return null;
+}
+
+async function callTelegramBotApi(
+  token: string,
+  method: string,
+  payload: FormData | Record<string, any>,
+  timeoutMs = 20000
+): Promise<{ ok: boolean; result?: any; description?: string }> {
+  const url = `https://api.telegram.org/bot${token}/${method}`;
+  const init: RequestInit = {
+    method: 'POST',
+    signal: AbortSignal.timeout(timeoutMs),
+  };
+  if (payload instanceof FormData) {
+    init.body = payload;
+  } else {
+    init.headers = { 'Content-Type': 'application/json' };
+    init.body = JSON.stringify(payload);
+  }
+  try {
+    const res = await fetch(url, init);
+    const parsed = (await res.json().catch(() => null)) as any;
+    if (!parsed) return { ok: false, description: `HTTP ${res.status}` };
+    return {
+      ok: Boolean(parsed.ok),
+      result: parsed.result,
+      description: parsed.description,
+    };
+  } catch (err: any) {
+    return { ok: false, description: err?.message || 'Telegram request failed' };
+  }
+}
+
+function isFatalTelegramChatError(description?: string): boolean {
+  const msg = String(description || '').toLowerCase();
+  return (
+    msg.includes('chat not found') ||
+    msg.includes('bot is not a member') ||
+    msg.includes('not enough rights') ||
+    msg.includes('bot was kicked') ||
+    msg.includes('chat_write_forbidden') ||
+    msg.includes('need administrator rights') ||
+    msg.includes('peer_id_invalid') ||
+    msg.includes('unauthorized')
+  );
+}
+
+export async function postAppAnnouncementToTelegramChannel(
+  appItem: AppItem,
+  opts?: { origin?: string; isUpdate?: boolean; force?: boolean; overrideChannelId?: string }
+): Promise<{
+  ok: boolean;
+  skipped?: boolean;
+  mode?: 'photo-banner' | 'photo-icon' | 'text';
+  channelId?: string;
+  messageId?: number;
+  error?: string;
+}> {
+  const settings = db.getData().settings;
+  if (!opts?.force && settings.telegramAutoPost === false) {
+    return { ok: false, skipped: true, error: 'Telegram channel auto-post is disabled in settings.' };
+  }
+  if (!opts?.force && appItem.status !== 'published') {
+    return { ok: false, skipped: true, error: 'App is saved as draft.' };
+  }
+
+  const token = resolveTelegramBotToken(settings.telegramBotToken);
+  if (!token) {
+    return { ok: false, skipped: true, error: 'Telegram Bot Token is not configured.' };
+  }
+
+  const channelId = resolveTelegramAnnouncementChannelId(opts?.overrideChannelId);
+  if (!channelId) {
+    return {
+      ok: false,
+      skipped: true,
+      error: 'Telegram Channel ID not configured (set Channel @username or -100... ID in Admin → Bot).',
+    };
+  }
+
+  const dedupeKey = `${channelId}:${appItem.id}`;
+  const now = Date.now();
+  if (!opts?.force && !opts?.isUpdate) {
+    const prevAt = recentChannelPosts.get(dedupeKey);
+    if (prevAt && now - prevAt < 30_000) {
+      return { ok: false, skipped: true, error: 'Recently posted to channel.' };
+    }
+  }
+  recentChannelPosts.set(dedupeKey, now);
+
+  const origin = opts?.origin || getSiteOrigin();
+  const caption = buildTelegramChannelCaption(appItem, origin, { isUpdate: opts?.isUpdate });
+
+  const mediaCandidates: Array<{ url: string; mode: 'photo-banner' | 'photo-icon' }> = [];
+  const bannerUrl = String(appItem.banner || '').trim();
+  const iconUrl = String(appItem.icon || '').trim();
+  if (bannerUrl) {
+    mediaCandidates.push({ url: bannerUrl, mode: 'photo-banner' });
+  }
+  if (iconUrl && iconUrl !== bannerUrl) {
+    mediaCandidates.push({ url: iconUrl, mode: 'photo-icon' });
+  }
+
+  let lastError = '';
+
+  for (const candidate of mediaCandidates) {
+    const rawUrl = candidate.url;
+    // 1. Local uploaded asset (/uploads/...)
+    if (rawUrl.startsWith('/uploads/') || rawUrl.startsWith('uploads/')) {
+      const localPath = await resolveLocalImagePathForTelegram(rawUrl);
+      if (localPath) {
+        try {
+          const buf = await fs.promises.readFile(localPath);
+          const ext = path.extname(localPath).toLowerCase() || '.jpg';
+          const mime = ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg';
+          const form = new FormData();
+          form.append('chat_id', channelId);
+          form.append('photo', new Blob([buf], { type: mime }), path.basename(localPath));
+          form.append('caption', caption);
+          form.append('parse_mode', 'HTML');
+
+          const res = await callTelegramBotApi(token, 'sendPhoto', form, 25000);
+          if (res.ok && res.result?.message_id) {
+            db.logActivity(
+              'TELEGRAM_CHANNEL_POST',
+              `Posted ${appItem.title} (${candidate.mode}) to ${channelId}`,
+              'telegram-channel'
+            );
+            return {
+              ok: true,
+              mode: candidate.mode,
+              channelId,
+              messageId: Number(res.result.message_id),
+            };
+          }
+          lastError = res.description || 'Failed to send local photo to Telegram channel';
+          if (isFatalTelegramChatError(lastError)) {
+            return { ok: false, channelId, error: lastError };
+          }
+          continue;
+        } catch (err: any) {
+          lastError = err?.message || 'Failed reading local image';
+          continue;
+        }
+      }
+    }
+
+    // 2. Absolute HTTP(S) URL
+    if (rawUrl.startsWith('http://') || rawUrl.startsWith('https://')) {
+      const directRes = await callTelegramBotApi(token, 'sendPhoto', {
+        chat_id: channelId,
+        photo: rawUrl,
+        caption,
+        parse_mode: 'HTML',
+      });
+      if (directRes.ok && directRes.result?.message_id) {
+        db.logActivity(
+          'TELEGRAM_CHANNEL_POST',
+          `Posted ${appItem.title} (${candidate.mode}) to ${channelId}`,
+          'telegram-channel'
+        );
+        return {
+          ok: true,
+          mode: candidate.mode,
+          channelId,
+          messageId: Number(directRes.result.message_id),
+        };
+      }
+      lastError = directRes.description || 'Remote URL photo rejected by Telegram';
+      if (isFatalTelegramChatError(lastError)) {
+        return { ok: false, channelId, error: lastError };
+      }
+
+      // Fallback: download image server-side and upload as multipart blob
+      try {
+        const imgRes = await fetch(rawUrl, { signal: AbortSignal.timeout(8000) });
+        if (imgRes.ok) {
+          const arrBuf = await imgRes.arrayBuffer();
+          if (arrBuf.byteLength > 0 && arrBuf.byteLength <= 8 * 1024 * 1024) {
+            const contentType = imgRes.headers.get('content-type') || 'image/jpeg';
+            const ext = contentType.includes('png') ? 'png' : contentType.includes('webp') ? 'webp' : 'jpg';
+            const form = new FormData();
+            form.append('chat_id', channelId);
+            form.append('photo', new Blob([arrBuf], { type: contentType }), `cover.${ext}`);
+            form.append('caption', caption);
+            form.append('parse_mode', 'HTML');
+
+            const uploadRes = await callTelegramBotApi(token, 'sendPhoto', form, 25000);
+            if (uploadRes.ok && uploadRes.result?.message_id) {
+              db.logActivity(
+                'TELEGRAM_CHANNEL_POST',
+                `Posted ${appItem.title} (${candidate.mode}) to ${channelId}`,
+                'telegram-channel'
+              );
+              return {
+                ok: true,
+                mode: candidate.mode,
+                channelId,
+                messageId: Number(uploadRes.result.message_id),
+              };
+            }
+            lastError = uploadRes.description || lastError;
+            if (isFatalTelegramChatError(lastError)) {
+              return { ok: false, channelId, error: lastError };
+            }
+          }
+        }
+      } catch {
+        // try next candidate or text fallback
+      }
+    }
+  }
+
+  // 3. Text-only fallback if neither banner nor icon could be attached
+  const msgRes = await callTelegramBotApi(token, 'sendMessage', {
+    chat_id: channelId,
+    text: caption,
+    parse_mode: 'HTML',
+    disable_web_page_preview: false,
+  });
+  if (msgRes.ok && msgRes.result?.message_id) {
+    db.logActivity('TELEGRAM_CHANNEL_POST', `Posted ${appItem.title} (text) to ${channelId}`, 'telegram-channel');
+    return {
+      ok: true,
+      mode: 'text',
+      channelId,
+      messageId: Number(msgRes.result.message_id),
+    };
+  }
+
+  return {
+    ok: false,
+    channelId,
+    error: msgRes.description || lastError || 'Failed to post announcement to Telegram channel.',
+  };
+}
+
 function getAllowedAdminIds(): Set<string> {
   const settings = db.getData().settings;
   const raw = [
@@ -813,6 +1219,7 @@ export function getTelegramBotStatusInfo() {
   const token = resolveTelegramBotToken(settings.telegramBotToken);
   const active = Boolean(botInstance && botMeta.botId && token);
   const creds = getMtprotoCreds();
+  const channelId = resolveTelegramAnnouncementChannelId();
   return {
     configured: Boolean(token),
     active,
@@ -823,6 +1230,8 @@ export function getTelegramBotStatusInfo() {
     botId: botMeta.botId,
     mtprotoConfigured: Boolean(creds),
     adminTelegramId: Array.from(getAllowedAdminIds()).join(', '),
+    channelId,
+    autoPostEnabled: settings.telegramAutoPost !== false,
     message: active
       ? `Connected as @${botMeta.username || 'bot'}`
       : lastBotError
@@ -1085,16 +1494,19 @@ function setupBotHandlers(bot: any, botToken: string) {
     const chatId = msg.chat.id;
     userSessions.delete(chatId);
     const creds = getMtprotoCreds();
+    const channelId = resolveTelegramAnnouncementChannelId();
     bot.sendMessage(
       chatId,
       `👋 *AshApk Admin Bot Ready!*\n\n` +
         `🔒 Admin ID Verified: \`${msg.from.id}\`\n` +
+        `📢 Auto-Post Channel: ${channelId ? `\`${channelId}\`` : '⚠️ Not Set (tap /setchannel)'}\n` +
         `⚡ Auto Large File (2GB+): ${creds ? '✅ MTProto Active' : '⚠️ Standard 20MB (Add API ID/Hash in Admin → Bot for >20MB)'}\n\n` +
         `📤 *Kaise use karein:*\n` +
         `1) Seedha koi bhi *.apk / .xapk / .zip* file bhejein — bot details maangega aur *Step 8* me 1-click *🤖 AI Generate Full SEO* se USA/Global SEO Title, 50+ search variations, description aur hashtags bana dega!\n` +
         `2) Ya turant SEO banwane ke liye bhejein: \`/ai kuku tv mod apk download for android\`\n` +
-        `3) Purane app ka SEO upgrade karne ke liye: \`/seo_update App Name\`\n\n` +
-        `Commands: /ai | /seo_update | /apps | /backup | /sync_images | /skip | /cancel`,
+        `3) Purane app ka SEO upgrade karne ke liye: \`/seo_update App Name\`\n` +
+        `4) Channel auto-post set karne ke liye: \`/setchannel @YourChannel\` ya channel ki post yahan forward karein\n\n` +
+        `Commands: /ai | /seo_update | /setchannel | /apps | /backup | /sync_images | /skip | /cancel`,
       { parse_mode: 'Markdown' }
     );
   });
@@ -1344,6 +1756,65 @@ function setupBotHandlers(bot: any, botToken: string) {
     });
   });
 
+  bot.onText(/\/setchannel(?:\s+([\s\S]+))?/, async (msg: any, match: any) => {
+    if (!isAuthorizedTelegramUser(msg.from?.id)) {
+      return bot.sendMessage(msg.chat.id, '⛔ Access Denied!');
+    }
+    const rawTarget = String(match?.[1] || '').trim();
+    if (!rawTarget) {
+      const current = resolveTelegramAnnouncementChannelId();
+      return bot.sendMessage(
+        msg.chat.id,
+        `📢 *Telegram Auto-Post Channel*\nCurrent: \`${current || 'Not Set'}\`\n\nSet karne ke liye bhejein:\n\`/setchannel @YourChannelUsername\`\nya private channel ke liye:\n\`/setchannel -1001234567890\`\n\nYa apne channel ki koi bhi post yahan Bot ko **Forward** kar dein (Bot us channel ka Admin hona chahiye)!`,
+        { parse_mode: 'Markdown' }
+      );
+    }
+    const normalized = normalizeTelegramChannelTarget(rawTarget);
+    if (!normalized) {
+      return bot.sendMessage(
+        msg.chat.id,
+        '⚠️ Invite link (`t.me/+...`) se bot directly post nahi kar sakta. Kripya channel ka `@username`, `-100...` ID, ya channel post link `t.me/c/...` bhejein (ya channel se ek message yahan Forward karein).'
+      );
+    }
+    const settings = db.getData().settings;
+    settings.telegramChannelId = normalized;
+    settings.telegramAutoPost = true;
+    await db.saveAndSync();
+    return bot.sendMessage(
+      msg.chat.id,
+      `✅ *Auto-Post Channel Saved:* \`${normalized}\`\nAb jab bhi aap website, Bot ya ChatGPT se koi APK publish karoge, uska Banner/Icon + Title + Short Info + Mod Info + Link apne aap is channel par post ho jayega!`,
+      { parse_mode: 'Markdown' }
+    );
+  });
+
+  bot.on('my_chat_member', async (update: any) => {
+    try {
+      const chat = update?.chat;
+      const newStatus = update?.new_chat_member?.status;
+      if (chat?.type === 'channel' && (newStatus === 'administrator' || newStatus === 'creator')) {
+        const channelId = String(chat.username ? `@${chat.username}` : chat.id);
+        const actorId = update?.from?.id;
+        const notifyTarget = isAuthorizedTelegramUser(actorId)
+          ? actorId
+          : Array.from(getAllowedAdminIds())[0];
+        if (notifyTarget) {
+          await bot.sendMessage(
+            notifyTarget,
+            `📢 *Channel Detected:* ${chat.title || channelId}\nID: \`${channelId}\`\n\nIs channel par har APK upload ko auto-post karne ke liye button dabayein 👇`,
+            {
+              parse_mode: 'Markdown',
+              reply_markup: {
+                inline_keyboard: [[{ text: '✅ Set as Auto-Post Channel', callback_data: `use_channel:${channelId}` }]],
+              },
+            }
+          );
+        }
+      }
+    } catch {
+      // ignore notification errors
+    }
+  });
+
   bot.onText(/\/cancel/, async (msg: any) => {
     if (!isAuthorizedTelegramUser(msg.from?.id)) return;
     userSessions.delete(msg.chat.id);
@@ -1555,6 +2026,22 @@ function setupBotHandlers(bot: any, botToken: string) {
       return;
     }
 
+    const fwdChat = msg.forward_from_chat || msg.forward_origin?.chat;
+    if (fwdChat?.type === 'channel' && fwdChat?.id) {
+      const detectedId = String(fwdChat.username ? `@${fwdChat.username}` : fwdChat.id);
+      await bot.sendMessage(
+        msg.chat.id,
+        `📢 *Channel Detected from Forward:* ${fwdChat.title || detectedId}\nID: \`${detectedId}\`\n\nAuto-post channel set karne ke liye tap karein 👇`,
+        {
+          parse_mode: 'Markdown',
+          reply_markup: {
+            inline_keyboard: [[{ text: '✅ Set as Auto-Post Channel', callback_data: `use_channel:${detectedId}` }]],
+          },
+        }
+      );
+      return;
+    }
+
     const chatId = msg.chat.id;
     const text = msg.text?.trim();
     if (!text || text.startsWith('/')) return;
@@ -1651,6 +2138,22 @@ function setupBotHandlers(bot: any, botToken: string) {
 
     const session = userSessions.get(chatId);
     await bot.answerCallbackQuery(query.id).catch(() => {});
+
+    if (data.startsWith('use_channel:')) {
+      const targetId = normalizeTelegramChannelTarget(data.slice('use_channel:'.length));
+      if (!targetId) {
+        return bot.sendMessage(chatId, '❌ Invalid channel ID.');
+      }
+      const settings = db.getData().settings;
+      settings.telegramChannelId = targetId;
+      settings.telegramAutoPost = true;
+      await db.saveAndSync();
+      return bot.sendMessage(
+        chatId,
+        `✅ *Auto-Post Channel Activated:* \`${targetId}\`\nAb har naya APK publish hote hi is channel par automatically Banner/Icon + Details ke sath post ho jayega!`,
+        { parse_mode: 'Markdown' }
+      );
+    }
 
     if (data === 'ai_save_draft') {
       const draft = lastAiDrafts.get(chatId);
@@ -2005,16 +2508,30 @@ async function publishAppToWebsite(bot: any, chatId: number, session: UploadWiza
     };
 
     const data = db.getData();
+    const isUpdate = data.apps.some((a: any) => a.slug === slug);
     data.apps = data.apps.filter((a: any) => a.slug !== slug);
     data.apps.unshift(newApp);
     db.save();
     db.logActivity('TELEGRAM_UPLOAD', `Published via Bot: ${newApp.title} (${newApp.size})`, `tg:${session.userId}`);
     userSessions.delete(chatId);
 
-    const appPageUrl = `${getSiteOrigin()}/app/${newApp.slug}`;
+    const origin = getSiteOrigin();
+    let channelNote = '';
+    if (newApp.status === 'published') {
+      const chRes = await postAppAnnouncementToTelegramChannel(newApp, { origin, isUpdate });
+      if (chRes.ok) {
+        channelNote = `\n📢 *Telegram Channel:* ✅ Auto-Posted (${chRes.channelId})`;
+      } else if (chRes.skipped) {
+        channelNote = `\n📢 *Telegram Channel:* ⚠️ Not set (/setchannel se set karein)`;
+      } else {
+        channelNote = `\n📢 *Telegram Channel:* ⚠️ ${chRes.error}`;
+      }
+    }
+
+    const appPageUrl = `${origin}/app/${newApp.slug}`;
     bot.sendMessage(
       chatId,
-      `🎉 *LIVE ON WEBSITE!*\n━━━━━━━━━━━━━━━━━━\n📱 *App:* ${newApp.title}\n👨‍💻 *Developer:* ${newApp.developer}\n📂 *Category:* ${newApp.category}\n📦 *Size:* ${newApp.size}\n📸 *Screenshots:* ${newApp.screenshots.length}\n🔍 *SEO Titles:* ${newApp.seoTitles?.length || 0} | #️⃣ *Hashtags:* ${newApp.hashtags?.length || 0}\n🔗 *Link:* ${appPageUrl}`,
+      `🎉 *LIVE ON WEBSITE!*\n━━━━━━━━━━━━━━━━━━\n📱 *App:* ${newApp.title}\n👨‍💻 *Developer:* ${newApp.developer}\n📂 *Category:* ${newApp.category}\n📦 *Size:* ${newApp.size}\n📸 *Screenshots:* ${newApp.screenshots.length}\n🔍 *SEO Titles:* ${newApp.seoTitles?.length || 0} | #️⃣ *Hashtags:* ${newApp.hashtags?.length || 0}${channelNote}\n🔗 *Link:* ${appPageUrl}`,
       {
         parse_mode: 'Markdown',
         disable_web_page_preview: true,

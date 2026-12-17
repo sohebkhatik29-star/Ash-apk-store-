@@ -487,7 +487,25 @@ export interface TelegramBotStatus {
   botId?: number;
   mtprotoConfigured?: boolean;
   adminTelegramId?: string;
+  channelId?: string;
+  autoPostEnabled?: boolean;
   message: string;
+}
+
+export async function adminPostAppToTelegram(
+  appId: string,
+  opts?: { isUpdate?: boolean }
+): Promise<{ ok: boolean; mode?: string; channelId?: string; messageId?: number; error?: string }> {
+  const res = await fetch(`${API_BASE}/admin/apps/${encodeURIComponent(appId)}/post-telegram`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...getAdminAuthHeader() },
+    body: JSON.stringify({ isUpdate: Boolean(opts?.isUpdate) }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data.error || 'Failed to post to Telegram channel');
+  }
+  return data;
 }
 
 export async function adminGetTelegramBotStatus(): Promise<TelegramBotStatus> {
