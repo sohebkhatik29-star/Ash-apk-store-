@@ -70,6 +70,7 @@ export async function triggerDownload(slug: string, linkId: string): Promise<{
 }> {
   const res = await fetch(`${API_BASE}/apps/${encodeURIComponent(slug)}/download/${encodeURIComponent(linkId)}`, {
     method: 'POST',
+    keepalive: true,
   });
   if (!res.ok) throw new Error('Failed to initiate download');
   return res.json();

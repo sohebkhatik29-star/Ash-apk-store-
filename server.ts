@@ -60,6 +60,7 @@ function sendUploadedPackageFile(req: Request, res: Response, filePath: string, 
   if (['.apk', '.xapk', '.apks', '.zip', '.obb'].includes(ext)) {
     res.setHeader('Content-Type', 'application/vnd.android.package-archive');
     res.setHeader('Content-Disposition', `attachment; filename="${finalName}"`);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
   }
   res.setHeader('Accept-Ranges', 'bytes');
   res.setHeader('Cache-Control', 'public, max-age=86400');

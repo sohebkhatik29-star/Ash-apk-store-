@@ -65,8 +65,11 @@ export const DownloadModal: React.FC<DownloadModalProps> = ({
 
   const rawLinkUrl = (selectedLink.url || '').trim();
   const pkgExt = getPackageExtension(rawLinkUrl);
-  const cleanFileName = `${app.slug}-${selectedLink.version.replace(/[^a-z0-9.]/gi, '-')}${pkgExt}`.toLowerCase();
+  const slugBase = app.slug.slice(0, 48).replace(/-+$/g, '');
+  const versionPart = (selectedLink.version || app.version || 'v1').replace(/[^a-z0-9.]/gi, '-');
+  const cleanFileName = `${slugBase}-${versionPart}${pkgExt}`.toLowerCase();
   const { url: directDownloadUrl, isExternal } = resolveDirectDownloadUrl(app, selectedLink, cleanFileName);
+  const fallbackRouteUrl = `/api/download/app/${encodeURIComponent(app.slug)}/${encodeURIComponent(selectedLink.id)}`;
 
   const saveToHistory = () => {
     addToDownloadHistory({
@@ -114,27 +117,15 @@ export const DownloadModal: React.FC<DownloadModalProps> = ({
     };
   }, [selectedLink, rawLinkUrl]);
 
-  const handleStartDownload = () => {
+  const handlePrimaryDownloadClick = () => {
     if (fileMissingError) return;
-    setDownloading(true);
     saveToHistory();
     void triggerDownload(app.slug, selectedLink.id).catch(() => {});
-    setDownloadStarted(true);
-
-    try {
-      if (isExternal) {
-        const opened = window.open(directDownloadUrl, '_blank', 'noopener,noreferrer');
-        if (!opened) {
-          window.location.assign(directDownloadUrl);
-        }
-      } else {
-        window.location.assign(directDownloadUrl);
-      }
-    } catch (err) {
-      console.error('Download trigger error:', err);
-    } finally {
+    // Defer visual state update slightly so Android Chrome processes the native <a> download gesture cleanly
+    window.setTimeout(() => {
+      setDownloadStarted(true);
       setDownloading(false);
-    }
+    }, 200);
   };
 
   const progressPercentage = Math.min(100, Math.round(((4 - countdown) / 4) * 100));
@@ -263,15 +254,19 @@ export const DownloadModal: React.FC<DownloadModalProps> = ({
               </div>
             ) : (
               <div className="space-y-3 py-1 animate-in fade-in zoom-in-95 duration-200">
-                <button
+                <a
                   id="btn-confirm-download"
-                  onClick={handleStartDownload}
-                  disabled={downloading}
+                  href={directDownloadUrl}
+                  download={cleanFileName}
+                  target={isExternal ? '_blank' : undefined}
+                  rel={isExternal ? 'noopener noreferrer' : undefined}
+                  onClick={handlePrimaryDownloadClick}
+                  aria-disabled={downloading}
                   className="w-full py-3.5 px-6 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-base shadow-lg shadow-emerald-600/30 hover:shadow-emerald-600/50 flex items-center justify-center gap-2 transition-all cursor-pointer group"
                 >
                   <Download className="w-5 h-5 group-hover:-translate-y-0.5 transition-transform" />
                   <span>{downloadStarted ? (language === 'hi' ? 'फिर से डाउनलोड करें' : 'Download Again') : t('downloadNow')} ({selectedLink.size})</span>
-                </button>
+                </a>
 
                 {downloadStarted && (
                   <div className="space-y-2">
@@ -282,7 +277,7 @@ export const DownloadModal: React.FC<DownloadModalProps> = ({
                       </p>
                     </div>
                     <a
-                      href={directDownloadUrl}
+                      href={isExternal ? directDownloadUrl : fallbackRouteUrl}
                       download={cleanFileName}
                       target={isExternal ? '_blank' : undefined}
                       rel={isExternal ? 'noopener noreferrer' : undefined}
