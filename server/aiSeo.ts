@@ -1,4 +1,4 @@
-import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
+import { GoogleGenAI } from '@google/genai';
 
 export interface AiSeoInput {
   prompt?: string;
@@ -67,8 +67,48 @@ function cleanUniqueList(items: unknown, limit: number, transform?: (s: string) 
   return out;
 }
 
+function isRetryableGeminiError(err: any): boolean {
+  const msg = String(err?.message || err || '');
+  return (
+    msg.includes('503') ||
+    msg.includes('504') ||
+    msg.includes('502') ||
+    msg.includes('500') ||
+    msg.includes('429') ||
+    msg.includes('404') ||
+    msg.includes('NOT_FOUND') ||
+    msg.includes('UNAVAILABLE') ||
+    msg.includes('RESOURCE_EXHAUSTED') ||
+    msg.includes('DEADLINE_EXCEEDED') ||
+    msg.includes('Deadline expired') ||
+    msg.includes('high demand') ||
+    msg.includes('timeout') ||
+    msg.includes('Timeout') ||
+    msg.includes('aborted') ||
+    msg.includes('fetch failed') ||
+    msg.includes('ECONNRESET')
+  );
+}
+
+function formatReadableGeminiError(err: any): string {
+  const raw = String(err?.message || err || 'Gemini AI request failed');
+  if (raw.includes('GEMINI_API_KEY')) return raw;
+  if (raw.includes('API_KEY_INVALID') || raw.includes('API key not valid') || raw.includes('PERMISSION_DENIED')) {
+    return 'Invalid GEMINI_API_KEY configured on server. Please check your Gemini API key.';
+  }
+  if (raw.includes('503') || raw.includes('UNAVAILABLE') || raw.includes('high demand')) {
+    return 'Gemini AI is temporarily busy (503 high demand). Please click AI Generate again in a few seconds.';
+  }
+  if (raw.includes('429') || raw.includes('RESOURCE_EXHAUSTED')) {
+    return 'Gemini API rate limit / quota exceeded (429). Please wait a moment and try again.';
+  }
+  if (raw.includes('timeout') || raw.includes('Timeout') || raw.includes('DEADLINE_EXCEEDED')) {
+    return 'Gemini AI request timed out. Please try clicking AI Generate again.';
+  }
+  return raw.slice(0, 220);
+}
+
 export async function generateAppSeoWithGemini(input: AiSeoInput): Promise<AiSeoResult> {
-  const ai = getGeminiClient(10000);
   const siteName = String(input.siteName || 'AshApk').trim() || 'AshApk';
   const availableCategories =
     input.categoriesList && input.categoriesList.length > 0
@@ -101,32 +141,34 @@ export async function generateAppSeoWithGemini(input: AiSeoInput): Promise<AiSeo
     input.minAndroid ? `Min Android: ${input.minAndroid}` : '',
     input.modFeatures ? `User-Provided MOD Features (preserve accurately): ${input.modFeatures}` : '',
     `Website Brand Name: ${siteName}`,
+    `Current Year: ${new Date().getFullYear()}`,
     `Available Categories (pick the closest exact match): ${availableCategories.join(', ')}`,
   ]
     .filter(Boolean)
     .join('\n');
 
   const systemInstruction = `You are an elite International & USA Android APK Store SEO strategist and copywriter for ${siteName}.
-Your job is to generate complete, natural, high-CTR American/Global English SEO metadata and search variations so users in the USA, UK, Canada, Australia, and worldwide find this Android app page on Google Search.
+Generate complete, natural, high-CTR American/Global English SEO metadata and search variations so users in the USA, UK, Canada, Australia, and worldwide find this Android app page on Google Search.
 
 Rules:
-1. Write strictly in clean, fluent US English so US/international search algorithms rank the page strongly.
-2. "seoTitle": 55 to 75 characters max, natural high-CTR title targeting US/Global English searchers (include app name, APK/MOD APK if applicable, version or Free Download, and Android).
-3. "seoDescription": 135 to 158 characters, compelling action-oriented meta description highlighting verified safe APK download, speed, and key benefit.
-4. "shortDescription": 110 to 155 characters concise summary for store cards.
-5. "description": Well-formatted Markdown guide (450-750 words) with clear sections:
-   - Brief engaging intro tailored to Android users in USA & worldwide
-   - Key Features (bullet points)
-   - App Highlights / What's Included (incorporate any user-provided MOD features naturally, without inventing fake claims if official)
-   - How to Download & Install Safely on Android (3-4 simple steps)
-6. "seoTitles": Generate 50 diverse, realistic, high-search-intent Google search queries & title variations that real Android users type when searching for this app/game (covering USA, UK, Global queries, "download for Android", "latest version", "safe APK", "free download", "Android 14 / 15", "no ads", developer name, etc.). Do NOT repeat the exact same phrasing.
-7. "seoKeywords": Generate 30 distinct long-tail SEO keywords.
-8. "hashtags": Generate 25 clean hashtags starting with "#" with no spaces (e.g. "#KukuTVModAPK", "#AndroidAppsUSA", "#APKDownload").
-9. Never invent malicious instructions or fake URLs. Return valid JSON matching the schema.`;
+1. Write strictly in clean, fluent US English.
+2. "seoTitle": 55 to 75 characters max, high-CTR title targeting US/Global English searchers (app name, APK/MOD APK if applicable, version or Free Download, Android).
+3. "seoDescription": 135 to 158 characters, action-oriented meta description highlighting verified safe APK download, fast speed, and key benefit.
+4. "shortDescription": 100 to 155 characters concise summary for store cards and Telegram posts.
+5. "description": Well-formatted Markdown guide (260-380 words) with clear sections:
+   - Brief engaging intro for Android users in USA & worldwide
+   - Key Features (4-6 crisp bullet points)
+   - App Highlights / MOD Info (incorporate user-provided MOD features accurately if present)
+   - How to Download & Install Safely on Android (3 short steps)
+6. "seoTitles": Generate 30 diverse, realistic, high-search-intent Google search queries & title variations that real Android users type when searching for this app/game (USA, UK, Global queries, "download for Android", "latest version", "safe APK", "free download", "Android 14 / 15", "unlocked", developer name).
+7. "seoKeywords": Generate 20 distinct long-tail SEO keywords.
+8. "hashtags": Generate 18 clean hashtags starting with "#" with no spaces (e.g. "#YouTubeMusicAPK", "#AndroidAppsUSA", "#APKDownload").
+9. Return valid JSON matching the schema.`;
 
-  const contents = `Generate complete US/Global SEO metadata, description, search title variations, keywords, and hashtags for this Android app listing:\n\n${contextLines}`;
-  const responseSchema = {
-    type: Type.OBJECT,
+  const promptText = `Generate complete US/Global SEO metadata, description, search title variations, keywords, and hashtags for this Android app listing:\n\n${contextLines}`;
+
+  const schema = {
+    type: 'object',
     required: [
       'title',
       'developer',
@@ -144,79 +186,75 @@ Rules:
       'hashtags',
     ],
     properties: {
-      title: { type: Type.STRING, description: 'Clean official display title of the app or game' },
-      developer: { type: Type.STRING, description: 'Publisher or studio name' },
-      category: { type: Type.STRING, description: 'Closest exact category from available categories' },
-      type: { type: Type.STRING, enum: ['game', 'app'] },
-      version: { type: Type.STRING, description: 'Version e.g. v1.0.0' },
-      minAndroid: { type: Type.STRING, description: 'e.g. Android 7.0+' },
-      packageName: { type: Type.STRING, description: 'Android package identifier e.g. com.company.app' },
-      seoTitle: { type: Type.STRING, description: '55-75 char USA/Global English meta title' },
-      seoDescription: { type: Type.STRING, description: '135-158 char USA/Global English meta description' },
-      shortDescription: { type: Type.STRING, description: '1-2 line card summary under 160 chars' },
-      description: { type: Type.STRING, description: 'Comprehensive Markdown description for the app page' },
+      title: { type: 'string', description: 'Clean official display title of the app or game' },
+      developer: { type: 'string', description: 'Publisher or studio name' },
+      category: { type: 'string', description: 'Closest exact category from available categories' },
+      type: { type: 'string', enum: ['game', 'app'] },
+      version: { type: 'string', description: 'Version e.g. v1.0.0' },
+      minAndroid: { type: 'string', description: 'e.g. Android 7.0+' },
+      packageName: { type: 'string', description: 'Android package identifier e.g. com.company.app' },
+      seoTitle: { type: 'string', description: '55-75 char USA/Global English meta title' },
+      seoDescription: { type: 'string', description: '135-158 char USA/Global English meta description' },
+      shortDescription: { type: 'string', description: '1-2 line card summary under 160 chars' },
+      description: { type: 'string', description: 'Concise Markdown description (260-380 words) for the app page' },
       seoTitles: {
-        type: Type.ARRAY,
-        items: { type: Type.STRING },
-        description: '50 diverse Google search title & query variations (USA & Global)',
+        type: 'array',
+        items: { type: 'string' },
+        description: '30 diverse Google search title & query variations (USA & Global)',
       },
       seoKeywords: {
-        type: Type.ARRAY,
-        items: { type: Type.STRING },
-        description: '30 long-tail SEO keywords',
+        type: 'array',
+        items: { type: 'string' },
+        description: '20 long-tail SEO keywords',
       },
       hashtags: {
-        type: Type.ARRAY,
-        items: { type: Type.STRING },
-        description: '25 hashtags starting with # without spaces',
+        type: 'array',
+        items: { type: 'string' },
+        description: '18 hashtags starting with # without spaces',
       },
     },
   };
 
-  let response;
-  try {
-    response = await ai.models.generateContent({
-      model: 'gemini-4-hydrogen',
-      contents,
-      config: {
-        systemInstruction,
-        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-        responseMimeType: 'application/json',
-        responseSchema,
-      },
-    });
-  } catch (primaryErr: any) {
-    const errMsg = String(primaryErr?.message || primaryErr || '');
-    const isTransient =
-      errMsg.includes('503') ||
-      errMsg.includes('504') ||
-      errMsg.includes('429') ||
-      errMsg.includes('UNAVAILABLE') ||
-      errMsg.includes('DEADLINE_EXCEEDED') ||
-      errMsg.includes('Deadline expired') ||
-      errMsg.includes('timeout') ||
-      errMsg.includes('Timeout') ||
-      errMsg.includes('aborted') ||
-      errMsg.includes('fetch failed') ||
-      errMsg.includes('ECONNRESET');
-    if (!isTransient) {
-      throw primaryErr;
+  // Ordered attempts: fast flash-lite first (keeps Render <12s), then retry flash-lite, then gemini-4-hydrogen
+  const attempts: Array<{ model: string; timeoutMs: number; thinkingLow?: boolean }> = [
+    { model: 'gemini-3.5-flash-lite', timeoutMs: 14000 },
+    { model: 'gemini-3.5-flash-lite', timeoutMs: 16000 },
+    { model: 'gemini-4-hydrogen', timeoutMs: 16000, thinkingLow: true },
+  ];
+
+  let rawText = '';
+  let lastError: any = null;
+
+  for (let i = 0; i < attempts.length; i++) {
+    const attempt = attempts[i];
+    try {
+      const ai = getGeminiClient(attempt.timeoutMs);
+      const interaction = await ai.interactions.create({
+        model: attempt.model,
+        input: promptText,
+        system_instruction: systemInstruction,
+        store: false,
+        ...(attempt.thinkingLow ? { generation_config: { thinking_level: 'low' } } : {}),
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema,
+        },
+      });
+      rawText = String(interaction.output_text || '').trim();
+      if (rawText) break;
+      lastError = new Error('Gemini returned an empty response.');
+    } catch (err: any) {
+      lastError = err;
+      if (!isRetryableGeminiError(err) || i === attempts.length - 1) {
+        break;
+      }
+      await new Promise((r) => setTimeout(r, 700));
     }
-    const fastAi = getGeminiClient(25000);
-    response = await fastAi.models.generateContent({
-      model: 'gemini-3.5-flash-lite',
-      contents,
-      config: {
-        systemInstruction,
-        responseMimeType: 'application/json',
-        responseSchema,
-      },
-    });
   }
 
-  const rawText = String(response.text || '').trim();
   if (!rawText) {
-    throw new Error('Gemini returned an empty response. Please try again.');
+    throw new Error(formatReadableGeminiError(lastError));
   }
 
   let parsed: any;

@@ -189,6 +189,7 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigateHome, onSelectAp
     size?: string;
     silentIfEmpty?: boolean;
     preserveUserText?: boolean;
+    autoParsedTitle?: string;
   }) => {
     const snap = editingApp;
     if (!snap) return;
@@ -220,9 +221,11 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigateHome, onSelectAp
         if (!prev) return prev;
         const keepShort = opts?.preserveUserText && prev.shortDescription?.trim();
         const keepDesc = opts?.preserveUserText && prev.description?.trim();
+        const currentTitle = prev.title?.trim() || '';
+        const canReplaceTitle = !currentTitle || (opts?.autoParsedTitle && currentTitle === opts.autoParsedTitle);
         return {
           ...prev,
-          title: prev.title?.trim() ? prev.title : res.title,
+          title: canReplaceTitle ? (res.title || currentTitle) : prev.title,
           developer: prev.developer?.trim() ? prev.developer : res.developer,
           category: res.category || prev.category,
           type: res.type || prev.type,
@@ -238,7 +241,7 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigateHome, onSelectAp
           hashtags: res.hashtags,
         };
       });
-      const msg = `AI ready: ${res.seoTitles.length} SEO Titles, SEO Description & ${res.hashtags.length} Hashtags added!`;
+      const msg = `AI ready: "${res.seoTitle}" + ${res.seoTitles.length} SEO Titles & ${res.hashtags.length} Hashtags added!`;
       setAiSeoNotice(msg);
       showToast(msg);
     } catch (err: any) {
@@ -408,6 +411,8 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigateHome, onSelectAp
         .replace(/\s+/g, ' ')
         .trim();
 
+      const hadManualTitle = Boolean(editingApp.title?.trim());
+
       setEditingApp((prev) => {
         if (!prev) return prev;
         const currentLinks = [...(prev.downloadLinks || [])];
@@ -445,6 +450,7 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigateHome, onSelectAp
           size: res.size,
           silentIfEmpty: true,
           preserveUserText: true,
+          autoParsedTitle: !hadManualTitle ? (parsedTitle || '') : undefined,
         });
         setApkUploadStatus(`Uploaded: ${res.originalName} (${res.size})`);
       }
