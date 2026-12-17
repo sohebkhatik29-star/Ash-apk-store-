@@ -93,7 +93,7 @@ export const DownloadModal: React.FC<DownloadModalProps> = ({
 
     let cancelled = false;
     if (rawLinkUrl.startsWith('/uploads/') || rawLinkUrl.startsWith('uploads/')) {
-      checkUploadedFileAvailable(rawLinkUrl).then((ok) => {
+      checkUploadedFileAvailable(rawLinkUrl, { warm: true }).then((ok) => {
         if (!cancelled && !ok) {
           setFileMissingError(true);
         }

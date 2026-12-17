@@ -273,9 +273,10 @@ async function parseJsonSafe(res: Response): Promise<Record<string, any>> {
   }
 }
 
-export async function checkUploadedFileAvailable(url: string): Promise<boolean> {
+export async function checkUploadedFileAvailable(url: string, options?: { warm?: boolean }): Promise<boolean> {
   try {
-    const res = await fetch(`${API_BASE}/check-upload?url=${encodeURIComponent(url)}`);
+    const warmParam = options?.warm ? '&warm=1' : '';
+    const res = await fetch(`${API_BASE}/check-upload?url=${encodeURIComponent(url)}${warmParam}`);
     if (!res.ok) return true;
     const data = await res.json();
     return data.available !== false;

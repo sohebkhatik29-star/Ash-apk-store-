@@ -1,5 +1,5 @@
 import TelegramBotModule from 'node-telegram-bot-api';
-import { TelegramClient } from 'telegram';
+import { Api, TelegramClient } from 'telegram';
 import { StringSession } from 'telegram/sessions/index.js';
 import fs from 'fs';
 import path from 'path';
@@ -89,6 +89,7 @@ let mtprotoClient: TelegramClient | null = null;
 let mtprotoKey = '';
 let mtprotoConnecting: Promise<TelegramClient | null> | null = null;
 const telegramRecoverLocks = new Map<string, Promise<boolean>>();
+const activeStreamCacheFiles = new Set<string>();
 
 function getSiteOrigin(): string {
   const appUrl =
@@ -847,12 +848,27 @@ async function appendFileToTarget(partPath: string, targetPath: string): Promise
   });
 }
 
-async function downloadMtprotoMessageToFile(
+const MTPROTO_CHUNK_SIZE = 512 * 1024;
+const MTPROTO_STREAM_WORKERS = 3;
+
+function toJsSize(rawSize: any): number {
+  if (rawSize === undefined || rawSize === null) return 0;
+  if (typeof rawSize?.toJSNumber === 'function') return Number(rawSize.toJSNumber());
+  return Number(rawSize || 0);
+}
+
+function makeOffsetBigInt(docSize: any, byteOffset: number): any {
+  if (docSize && typeof docSize.minus === 'function' && typeof docSize.plus === 'function') {
+    return docSize.minus(docSize).plus(byteOffset);
+  }
+  return byteOffset;
+}
+
+async function fetchMtprotoMessage(
   client: TelegramClient,
   chatId: number | string | undefined,
-  messageId: number,
-  outputPath: string
-): Promise<boolean> {
+  messageId: number
+): Promise<any | null> {
   const peer = toMtprotoPeer(chatId);
   let messages = await client
     .getMessages(peer !== undefined ? peer : undefined, { ids: [messageId] })
@@ -861,7 +877,193 @@ async function downloadMtprotoMessageToFile(
     messages = await client.getMessages(undefined as any, { ids: [messageId] }).catch(() => [] as any[]);
   }
   const tgMsg = messages?.[0];
+  return tgMsg?.media ? tgMsg : null;
+}
+
+function extractDocumentMeta(tgMsg: any): {
+  doc: any;
+  dcId: number;
+  size: number;
+  rawSize: any;
+  location: Api.InputDocumentFileLocation;
+} | null {
+  const doc = tgMsg?.media?.document || (tgMsg?.media instanceof Api.Document ? tgMsg.media : null);
+  if (!doc || !doc.id || !doc.accessHash || !doc.fileReference) return null;
+  const size = toJsSize(doc.size);
+  return {
+    doc,
+    dcId: Number(doc.dcId || 1),
+    size,
+    rawSize: doc.size,
+    location: new Api.InputDocumentFileLocation({
+      id: doc.id,
+      accessHash: doc.accessHash,
+      fileReference: doc.fileReference,
+      thumbSize: '',
+    }),
+  };
+}
+
+async function streamMtprotoDocumentRange(opts: {
+  client: TelegramClient;
+  chatId: number | string | undefined;
+  messageId: number;
+  initialMsg?: any;
+  segStart: number;
+  segEnd: number;
+  isAborted: () => boolean;
+  onChunk: (buf: Buffer) => Promise<void>;
+}): Promise<boolean> {
+  const { client, chatId, messageId, segStart, segEnd, isAborted, onChunk } = opts;
+  let currentMsg = opts.initialMsg || (await fetchMtprotoMessage(client, chatId, messageId));
+  let docMeta = extractDocumentMeta(currentMsg);
+  if (!docMeta || docMeta.size <= 0) return false;
+
+  let currentDcId = docMeta.dcId;
+  let currentLocation = docMeta.location;
+  let rawSize = docMeta.rawSize;
+
+  const firstChunkIdx = Math.floor(segStart / MTPROTO_CHUNK_SIZE);
+  const lastChunkIdx = Math.floor(segEnd / MTPROTO_CHUNK_SIZE);
+  const chunkPromises = new Map<number, Promise<Buffer>>();
+  let prefetchIdx = firstChunkIdx;
+
+  const fetchChunk = async (chunkIdx: number): Promise<Buffer> => {
+    const offset = makeOffsetBigInt(rawSize, chunkIdx * MTPROTO_CHUNK_SIZE);
+    let lastErr: any = null;
+    for (let attempt = 1; attempt <= 4; attempt++) {
+      if (isAborted()) throw new Error('ABORTED');
+      try {
+        const sender = await client.getSender(currentDcId);
+        const result: any = await client.invokeWithSender(
+          new Api.upload.GetFile({
+            location: currentLocation,
+            offset,
+            limit: MTPROTO_CHUNK_SIZE,
+          }),
+          sender
+        );
+        if (result instanceof Api.upload.FileCdnRedirect) {
+          throw new Error('CDN redirect unsupported in direct getFile');
+        }
+        const bytes = result?.bytes;
+        return Buffer.isBuffer(bytes) ? bytes : Buffer.from(bytes || []);
+      } catch (err: any) {
+        lastErr = err;
+        const msg = String(err?.errorMessage || err?.message || '');
+        if (typeof err?.newDc === 'number' && err.newDc > 0) {
+          currentDcId = err.newDc;
+          continue;
+        }
+        const migrateMatch = /FILE_MIGRATE_(\d+)/i.exec(msg);
+        if (migrateMatch) {
+          currentDcId = Number(migrateMatch[1]);
+          continue;
+        }
+        if (msg.includes('FILE_REFERENCE') || msg.includes('FILEREF_UPGRADE')) {
+          const refreshed = await fetchMtprotoMessage(client, chatId, messageId);
+          const refreshedMeta = extractDocumentMeta(refreshed);
+          if (refreshedMeta) {
+            currentLocation = refreshedMeta.location;
+            currentDcId = refreshedMeta.dcId;
+            rawSize = refreshedMeta.rawSize;
+            continue;
+          }
+        }
+        await new Promise((r) => setTimeout(r, 350 * attempt));
+      }
+    }
+    throw lastErr || new Error('MTProto GetFile failed');
+  };
+
+  try {
+    for (let idx = firstChunkIdx; idx <= lastChunkIdx; idx++) {
+      if (isAborted()) return false;
+      while (
+        prefetchIdx <= lastChunkIdx &&
+        prefetchIdx < idx + MTPROTO_STREAM_WORKERS &&
+        !isAborted()
+      ) {
+        if (!chunkPromises.has(prefetchIdx)) {
+          const p = fetchChunk(prefetchIdx);
+          // Prevent unhandled rejection if connection aborts before awaiting
+          p.catch(() => {});
+          chunkPromises.set(prefetchIdx, p);
+        }
+        prefetchIdx++;
+      }
+
+      const activePromise = chunkPromises.get(idx) || fetchChunk(idx);
+      chunkPromises.delete(idx);
+      const rawBuf = await activePromise;
+      if (isAborted()) return false;
+
+      const chunkByteStart = idx * MTPROTO_CHUNK_SIZE;
+      const sliceFrom = Math.max(0, segStart - chunkByteStart);
+      const sliceTo = Math.min(rawBuf.length, segEnd - chunkByteStart + 1);
+      if (sliceTo > sliceFrom) {
+        const piece =
+          sliceFrom === 0 && sliceTo === rawBuf.length
+            ? rawBuf
+            : rawBuf.subarray(sliceFrom, sliceTo);
+        await onChunk(piece);
+      }
+
+      if (rawBuf.length < MTPROTO_CHUNK_SIZE) {
+        break;
+      }
+    }
+    return !isAborted();
+  } finally {
+    chunkPromises.clear();
+  }
+}
+
+async function downloadMtprotoMessageToFile(
+  client: TelegramClient,
+  chatId: number | string | undefined,
+  messageId: number,
+  outputPath: string
+): Promise<boolean> {
+  const tgMsg = await fetchMtprotoMessage(client, chatId, messageId);
   if (!tgMsg?.media) return false;
+  const docMeta = extractDocumentMeta(tgMsg);
+  if (docMeta && docMeta.size > 0) {
+    const ws = fs.createWriteStream(outputPath, { highWaterMark: 1024 * 1024 });
+    let aborted = false;
+    try {
+      const ok = await streamMtprotoDocumentRange({
+        client,
+        chatId,
+        messageId,
+        initialMsg: tgMsg,
+        segStart: 0,
+        segEnd: docMeta.size - 1,
+        isAborted: () => aborted,
+        onChunk: async (buf) => {
+          if (!ws.write(buf)) {
+            await new Promise<void>((resolve, reject) => {
+              const onDrain = () => { cleanup(); resolve(); };
+              const onErr = (e: Error) => { cleanup(); reject(e); };
+              const cleanup = () => {
+                ws.off('drain', onDrain);
+                ws.off('error', onErr);
+              };
+              ws.once('drain', onDrain);
+              ws.once('error', onErr);
+            });
+          }
+        },
+      });
+      await new Promise<void>((resolve) => ws.end(() => resolve()));
+      return ok && fs.existsSync(outputPath) && fs.statSync(outputPath).size > 0;
+    } catch {
+      aborted = true;
+      ws.destroy();
+      fs.rmSync(outputPath, { force: true });
+      return false;
+    }
+  }
   await client.downloadMedia(tgMsg, { outputFile: outputPath });
   return fs.existsSync(outputPath) && fs.statSync(outputPath).size > 0;
 }
@@ -1146,6 +1348,450 @@ export async function recoverTelegramFileToDisk(
 
   telegramRecoverLocks.set(filename, task);
   return task;
+}
+
+function parseHttpByteRange(rangeHeader: string | undefined, totalSize: number): {
+  status: 200 | 206 | 416;
+  start: number;
+  end: number;
+  isRange: boolean;
+} {
+  if (!rangeHeader || totalSize <= 0) {
+    return { status: 200, start: 0, end: Math.max(0, totalSize - 1), isRange: false };
+  }
+  const match = /^bytes=(\d*)-(\d*)$/i.exec(rangeHeader.trim());
+  if (!match) {
+    return { status: 200, start: 0, end: Math.max(0, totalSize - 1), isRange: false };
+  }
+  const rawStart = match[1];
+  const rawEnd = match[2];
+  let start = 0;
+  let end = totalSize - 1;
+  if (rawStart === '' && rawEnd !== '') {
+    const suffix = parseInt(rawEnd, 10);
+    if (!Number.isFinite(suffix) || suffix <= 0) {
+      return { status: 416, start: 0, end: 0, isRange: true };
+    }
+    start = Math.max(0, totalSize - suffix);
+  } else {
+    start = parseInt(rawStart, 10);
+    end = rawEnd !== '' ? Math.min(totalSize - 1, parseInt(rawEnd, 10)) : totalSize - 1;
+  }
+  if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || start >= totalSize || end < start) {
+    return { status: 416, start: 0, end: 0, isRange: true };
+  }
+  return { status: 206, start, end, isRange: true };
+}
+
+function applyPackageStreamHeaders(
+  res: any,
+  destPath: string,
+  downloadFilename: string,
+  totalSize: number,
+  range: { status: 200 | 206 | 416; start: number; end: number; isRange: boolean }
+) {
+  const ext = path.extname(destPath || downloadFilename).toLowerCase();
+  const isPackage = ['.apk', '.xapk', '.apks', '.zip', '.obb'].includes(ext);
+  if (isPackage) {
+    res.setHeader('Content-Type', 'application/vnd.android.package-archive');
+    res.setHeader('Content-Disposition', `attachment; filename="${downloadFilename}"`);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+  } else if (ext === '.png' || ext === '.jpg' || ext === '.jpeg' || ext === '.webp') {
+    res.setHeader('Content-Type', `image/${ext === '.jpg' ? 'jpeg' : ext.slice(1)}`);
+  } else {
+    res.setHeader('Content-Type', 'application/octet-stream');
+  }
+  res.setHeader('Accept-Ranges', 'bytes');
+  res.setHeader('Cache-Control', 'public, max-age=86400');
+  if (totalSize > 0) {
+    res.setHeader('Content-Length', String(range.end - range.start + 1));
+    if (range.isRange) {
+      res.setHeader('Content-Range', `bytes ${range.start}-${range.end}/${totalSize}`);
+    }
+  }
+  res.status(range.status);
+}
+
+async function writeChunkToHttpAndCache(
+  buf: Buffer,
+  res: any,
+  cacheStream: fs.WriteStream | null,
+  isAborted: () => boolean
+): Promise<void> {
+  if (isAborted()) return;
+  if (cacheStream && cacheStream.writable) {
+    cacheStream.write(buf);
+  }
+  if (!res.write(buf)) {
+    await new Promise<void>((resolve) => {
+      if (isAborted() || res.writableEnded) return resolve();
+      const onDrain = () => { cleanup(); resolve(); };
+      const onClose = () => { cleanup(); resolve(); };
+      const cleanup = () => {
+        res.off('drain', onDrain);
+        res.off('close', onClose);
+      };
+      res.once('drain', onDrain);
+      res.once('close', onClose);
+    });
+  }
+}
+
+export async function streamTelegramFileToResponse(
+  meta: TelegramFileRef | { fileId?: string; chatId?: number | string; messageId?: number; parts?: TelegramFilePart[] },
+  destPath: string,
+  req: { method: string; headers: Record<string, any> },
+  res: any,
+  downloadFilename: string
+): Promise<'sent' | 'not_found'> {
+  const filename = path.basename(destPath);
+  if (!botInstance) {
+    await initTelegramBot();
+  }
+  const bot = botInstance;
+  const token = currentBotToken || resolveTelegramBotToken(db.getData().settings.telegramBotToken);
+  const rangeHeader = String(req.headers.range || '');
+  const isMtprotoPlaceholder =
+    meta.fileId === 'mtproto' || meta.fileId === 'mtproto-multipart';
+
+  let clientAborted = false;
+  res.on('close', () => {
+    if (!res.writableFinished) {
+      clientAborted = true;
+    }
+  });
+
+  // 1. Multi-part MTProto (> 1.85 GB) immediate stream
+  if (meta.parts && meta.parts.length > 0 && token) {
+    const client = await ensureMtprotoClient(token);
+    if (client) {
+      const partInfos: Array<{
+        chatId: number | string | undefined;
+        messageId: number;
+        msg: any;
+        size: number;
+        startByte: number;
+        endByte: number;
+      }> = [];
+      let cursor = 0;
+      let partsValid = true;
+      for (const part of meta.parts) {
+        const msg = await fetchMtprotoMessage(client, part.chatId ?? meta.chatId, part.messageId);
+        const docMeta = extractDocumentMeta(msg);
+        const pSize = docMeta?.size || Number(part.size || 0);
+        if (!msg || pSize <= 0) {
+          partsValid = false;
+          break;
+        }
+        partInfos.push({
+          chatId: part.chatId ?? meta.chatId,
+          messageId: part.messageId,
+          msg,
+          size: pSize,
+          startByte: cursor,
+          endByte: cursor + pSize - 1,
+        });
+        cursor += pSize;
+      }
+
+      if (partsValid && cursor > 0) {
+        const totalSize = cursor;
+        const range = parseHttpByteRange(rangeHeader, totalSize);
+        if (range.status === 416) {
+          res.setHeader('Content-Range', `bytes */${totalSize}`);
+          res.status(416).end();
+          return 'sent';
+        }
+        applyPackageStreamHeaders(res, destPath, downloadFilename, totalSize, range);
+        if (req.method === 'HEAD') {
+          res.end();
+          return 'sent';
+        }
+        res.flushHeaders?.();
+
+        const shouldCache =
+          !range.isRange &&
+          !fs.existsSync(destPath) &&
+          !telegramRecoverLocks.has(filename) &&
+          !activeStreamCacheFiles.has(filename);
+        const tmpCachePath = shouldCache ? `${destPath}.stream.${Date.now()}.part` : null;
+        let cacheStream: fs.WriteStream | null = null;
+        if (tmpCachePath) {
+          activeStreamCacheFiles.add(filename);
+          const dir = path.dirname(destPath);
+          if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+          cacheStream = fs.createWriteStream(tmpCachePath, { highWaterMark: 1024 * 1024 });
+          cacheStream.on('error', () => {
+            try { cacheStream?.destroy(); } catch {}
+            cacheStream = null;
+            fs.rmSync(tmpCachePath, { force: true });
+          });
+        }
+
+        let writtenBytes = 0;
+        let ok = true;
+        try {
+          for (const part of partInfos) {
+            if (clientAborted) { ok = false; break; }
+            if (part.endByte < range.start || part.startByte > range.end) continue;
+            const localStart = Math.max(0, range.start - part.startByte);
+            const localEnd = Math.min(part.size - 1, range.end - part.startByte);
+            const partOk = await streamMtprotoDocumentRange({
+              client,
+              chatId: part.chatId,
+              messageId: part.messageId,
+              initialMsg: part.msg,
+              segStart: localStart,
+              segEnd: localEnd,
+              isAborted: () => clientAborted,
+              onChunk: async (buf) => {
+                writtenBytes += buf.length;
+                await writeChunkToHttpAndCache(buf, res, cacheStream, () => clientAborted);
+              },
+            });
+            if (!partOk) {
+              ok = false;
+              break;
+            }
+          }
+          if (ok && !clientAborted && !res.writableEnded) {
+            res.end();
+          } else if (!res.writableEnded) {
+            res.destroy();
+          }
+        } catch (err: any) {
+          ok = false;
+          console.error('[TelegramBot] Multi-part stream error:', err?.message || err);
+          if (!res.writableEnded) res.destroy();
+        } finally {
+          if (tmpCachePath) activeStreamCacheFiles.delete(filename);
+          if (cacheStream) {
+            const ws = cacheStream;
+            cacheStream = null;
+            if (ok && !clientAborted && writtenBytes === totalSize && tmpCachePath && !fs.existsSync(destPath)) {
+              ws.end(() => {
+                try {
+                  if (fs.existsSync(tmpCachePath) && fs.statSync(tmpCachePath).size === totalSize) {
+                    fs.renameSync(tmpCachePath, destPath);
+                  } else {
+                    fs.rmSync(tmpCachePath, { force: true });
+                  }
+                } catch {
+                  fs.rmSync(tmpCachePath, { force: true });
+                }
+              });
+            } else {
+              ws.destroy();
+              if (tmpCachePath) fs.rmSync(tmpCachePath, { force: true });
+            }
+          }
+        }
+        return 'sent';
+      }
+    }
+  }
+
+  // 2. Standard Bot API <= 20 MB immediate stream
+  if (meta.fileId && !isMtprotoPlaceholder) {
+    let directUrl = '';
+    if (bot) {
+      directUrl = await bot.getFileLink(meta.fileId).catch(() => '');
+    }
+    if (!directUrl && token) {
+      directUrl = (await getTelegramDirectFileUrl(token, meta.fileId).catch(() => '')) || '';
+    }
+    if (directUrl) {
+      try {
+        const upstream = await fetch(directUrl, rangeHeader ? { headers: { Range: rangeHeader } } : undefined);
+        if (upstream.ok && (upstream.body || req.method === 'HEAD')) {
+          const upstreamLen = Number(upstream.headers.get('content-length') || 0);
+          const ext = path.extname(destPath || downloadFilename).toLowerCase();
+          const isPackage = ['.apk', '.xapk', '.apks', '.zip', '.obb'].includes(ext);
+          res.setHeader('Content-Type', isPackage ? 'application/vnd.android.package-archive' : (upstream.headers.get('content-type') || 'application/octet-stream'));
+          if (isPackage) {
+            res.setHeader('Content-Disposition', `attachment; filename="${downloadFilename}"`);
+            res.setHeader('X-Content-Type-Options', 'nosniff');
+          }
+          res.setHeader('Accept-Ranges', 'bytes');
+          res.setHeader('Cache-Control', 'public, max-age=86400');
+          if (upstreamLen > 0) res.setHeader('Content-Length', String(upstreamLen));
+          const upstreamCR = upstream.headers.get('content-range');
+          if (upstreamCR) res.setHeader('Content-Range', upstreamCR);
+          res.status(upstream.status === 206 ? 206 : 200);
+
+          if (req.method === 'HEAD') {
+            await upstream.body?.cancel().catch(() => {});
+            res.end();
+            return 'sent';
+          }
+          res.flushHeaders?.();
+
+          const shouldCache =
+            upstream.status === 200 &&
+            !rangeHeader &&
+            !fs.existsSync(destPath) &&
+            !telegramRecoverLocks.has(filename) &&
+            !activeStreamCacheFiles.has(filename);
+          const tmpCachePath = shouldCache ? `${destPath}.stream.${Date.now()}.part` : null;
+          let cacheStream: fs.WriteStream | null = null;
+          if (tmpCachePath) {
+            activeStreamCacheFiles.add(filename);
+            const dir = path.dirname(destPath);
+            if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+            cacheStream = fs.createWriteStream(tmpCachePath);
+          }
+
+          let writtenBytes = 0;
+          let ok = true;
+          const reader = upstream.body!.getReader();
+          try {
+            while (!clientAborted) {
+              const { done, value } = await reader.read();
+              if (done) break;
+              if (value && value.length > 0) {
+                const buf = Buffer.from(value);
+                writtenBytes += buf.length;
+                await writeChunkToHttpAndCache(buf, res, cacheStream, () => clientAborted);
+              }
+            }
+            if (!clientAborted && !res.writableEnded) {
+              res.end();
+            } else {
+              ok = false;
+              await reader.cancel().catch(() => {});
+              if (!res.writableEnded) res.destroy();
+            }
+          } catch {
+            ok = false;
+            await reader.cancel().catch(() => {});
+            if (!res.writableEnded) res.destroy();
+          } finally {
+            if (tmpCachePath) activeStreamCacheFiles.delete(filename);
+            if (cacheStream) {
+              const ws = cacheStream;
+              cacheStream = null;
+              if (ok && writtenBytes > 0 && (upstreamLen === 0 || writtenBytes === upstreamLen) && tmpCachePath && !fs.existsSync(destPath)) {
+                ws.end(() => {
+                  try {
+                    if (fs.existsSync(tmpCachePath) && fs.statSync(tmpCachePath).size > 0) {
+                      fs.renameSync(tmpCachePath, destPath);
+                      void saveFileToGridFS(destPath, filename, isPackage ? 'application/vnd.android.package-archive' : 'application/octet-stream');
+                    } else {
+                      fs.rmSync(tmpCachePath, { force: true });
+                    }
+                  } catch {
+                    fs.rmSync(tmpCachePath, { force: true });
+                  }
+                });
+              } else {
+                ws.destroy();
+                if (tmpCachePath) fs.rmSync(tmpCachePath, { force: true });
+              }
+            }
+          }
+          return 'sent';
+        }
+      } catch (err: any) {
+        console.error('[TelegramBot] Bot API stream fallback to MTProto:', err?.message || err);
+      }
+    }
+  }
+
+  // 3. Single-part MTProto (20 MB .. 1.85 GB) immediate stream
+  if (token && meta.messageId) {
+    const client = await ensureMtprotoClient(token);
+    if (client) {
+      const tgMsg = await fetchMtprotoMessage(client, meta.chatId, meta.messageId);
+      const docMeta = extractDocumentMeta(tgMsg);
+      if (tgMsg && docMeta && docMeta.size > 0) {
+        const totalSize = docMeta.size;
+        const range = parseHttpByteRange(rangeHeader, totalSize);
+        if (range.status === 416) {
+          res.setHeader('Content-Range', `bytes */${totalSize}`);
+          res.status(416).end();
+          return 'sent';
+        }
+        applyPackageStreamHeaders(res, destPath, downloadFilename, totalSize, range);
+        if (req.method === 'HEAD') {
+          res.end();
+          return 'sent';
+        }
+        res.flushHeaders?.();
+
+        const shouldCache =
+          !range.isRange &&
+          !fs.existsSync(destPath) &&
+          !telegramRecoverLocks.has(filename) &&
+          !activeStreamCacheFiles.has(filename);
+        const tmpCachePath = shouldCache ? `${destPath}.stream.${Date.now()}.part` : null;
+        let cacheStream: fs.WriteStream | null = null;
+        if (tmpCachePath) {
+          activeStreamCacheFiles.add(filename);
+          const dir = path.dirname(destPath);
+          if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+          cacheStream = fs.createWriteStream(tmpCachePath, { highWaterMark: 1024 * 1024 });
+          cacheStream.on('error', () => {
+            try { cacheStream?.destroy(); } catch {}
+            cacheStream = null;
+            fs.rmSync(tmpCachePath, { force: true });
+          });
+        }
+
+        let writtenBytes = 0;
+        let ok = true;
+        try {
+          ok = await streamMtprotoDocumentRange({
+            client,
+            chatId: meta.chatId,
+            messageId: meta.messageId,
+            initialMsg: tgMsg,
+            segStart: range.start,
+            segEnd: range.end,
+            isAborted: () => clientAborted,
+            onChunk: async (buf) => {
+              writtenBytes += buf.length;
+              await writeChunkToHttpAndCache(buf, res, cacheStream, () => clientAborted);
+            },
+          });
+          if (ok && !clientAborted && !res.writableEnded) {
+            res.end();
+          } else if (!res.writableEnded) {
+            res.destroy();
+          }
+        } catch (err: any) {
+          ok = false;
+          console.error('[TelegramBot] Single-part stream error:', err?.message || err);
+          if (!res.writableEnded) res.destroy();
+        } finally {
+          if (tmpCachePath) activeStreamCacheFiles.delete(filename);
+          if (cacheStream) {
+            const ws = cacheStream;
+            cacheStream = null;
+            if (ok && !clientAborted && writtenBytes === totalSize && tmpCachePath && !fs.existsSync(destPath)) {
+              ws.end(() => {
+                try {
+                  if (fs.existsSync(tmpCachePath) && fs.statSync(tmpCachePath).size === totalSize) {
+                    fs.renameSync(tmpCachePath, destPath);
+                    void saveFileToGridFS(destPath, filename, 'application/vnd.android.package-archive');
+                  } else {
+                    fs.rmSync(tmpCachePath, { force: true });
+                  }
+                } catch {
+                  fs.rmSync(tmpCachePath, { force: true });
+                }
+              });
+            } else {
+              ws.destroy();
+              if (tmpCachePath) fs.rmSync(tmpCachePath, { force: true });
+            }
+          }
+        }
+        return 'sent';
+      }
+    }
+  }
+
+  return 'not_found';
 }
 
 async function stopActiveBotInstance() {

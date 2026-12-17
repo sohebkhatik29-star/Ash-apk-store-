@@ -5,8 +5,13 @@ import { createServer as createViteServer } from 'vite';
 import dotenv from 'dotenv';
 import { db } from './server/db.js';
 import { comparePassword, generateToken, requireAdminAuth, AuthRequest } from './server/auth.js';
-import { initTelegramBot, getTelegramBot, recoverTelegramFileToDisk } from './server/telegramBot.js';
-import { restoreFileFromGridFS, hasFileInGridFS } from './server/fileStorage.js';
+import {
+  initTelegramBot,
+  getTelegramBot,
+  recoverTelegramFileToDisk,
+  streamTelegramFileToResponse,
+} from './server/telegramBot.js';
+import { restoreFileFromGridFS, hasFileInGridFS, streamFileFromGridFS } from './server/fileStorage.js';
 import { setupAdminRoutes } from './server/adminRoutes.js';
 import { setupGptRoutes } from './server/gptRoutes.js';
 import {
@@ -121,12 +126,56 @@ async function ensureUploadedFileOnDisk(rawFilename: string): Promise<string | n
   return null;
 }
 
-app.get('/uploads/:filename', async (req: Request, res: Response) => {
-  const filePath = await ensureUploadedFileOnDisk(req.params.filename);
-  if (filePath) {
-    return sendUploadedPackageFile(req, res, filePath);
+async function serveOrStreamUpload(
+  req: Request,
+  res: Response,
+  rawFilename: string,
+  downloadFilename?: string
+): Promise<boolean> {
+  const existing = resolveUploadedFilePath(rawFilename);
+  if (existing) {
+    sendUploadedPackageFile(req, res, existing, downloadFilename);
+    return true;
   }
-  return res.status(404).send('Uploaded file not found');
+
+  const filename = path.basename(String(rawFilename || '').split('?')[0]);
+  if (!filename || filename === '.' || filename === '..') return false;
+
+  const destPath = path.resolve(uploadsDir, filename);
+  if (!destPath.startsWith(uploadsDir + path.sep)) return false;
+
+  const requestedName = String(req.query.downloadName || '').trim();
+  const safeRequestedName =
+    requestedName && /^[a-zA-Z0-9._-]+$/.test(requestedName) ? requestedName : '';
+  const finalName = safeRequestedName || downloadFilename || filename;
+
+  if (await hasFileInGridFS(filename)) {
+    const gridOutcome = await streamFileFromGridFS(filename, destPath, req, res, finalName);
+    if (gridOutcome === 'sent' || res.headersSent) return true;
+  }
+
+  const tgMeta = findTelegramRecoveryMeta(filename);
+  if (tgMeta) {
+    const tgOutcome = await streamTelegramFileToResponse(tgMeta, destPath, req, res, finalName);
+    if (tgOutcome === 'sent' || res.headersSent) return true;
+  }
+
+  if (!res.headersSent) {
+    const fallbackPath = await ensureUploadedFileOnDisk(filename);
+    if (fallbackPath) {
+      sendUploadedPackageFile(req, res, fallbackPath, downloadFilename);
+      return true;
+    }
+  }
+
+  return res.headersSent;
+}
+
+app.get('/uploads/:filename', async (req: Request, res: Response) => {
+  const served = await serveOrStreamUpload(req, res, req.params.filename);
+  if (!served && !res.headersSent) {
+    return res.status(404).send('Uploaded file not found');
+  }
 });
 
 app.use('/uploads', express.static(uploadsDir, { acceptRanges: true }));
@@ -134,6 +183,7 @@ app.use('/uploads', express.static(legacyUploadsDir, { acceptRanges: true }));
 
 app.get('/api/check-upload', async (req: Request, res: Response) => {
   const rawUrl = String(req.query.url || '').trim();
+  const shouldWarm = String(req.query.warm || '') === '1';
   const cleaned = rawUrl.split('?')[0];
   if (!cleaned.startsWith('/uploads/') && !cleaned.startsWith('uploads/')) {
     return res.json({ available: true });
@@ -148,12 +198,20 @@ app.get('/api/check-upload', async (req: Request, res: Response) => {
     }
   }
   const filename = path.basename(cleaned);
+  const destPath = path.resolve(uploadsDir, filename);
   const inGrid = await hasFileInGridFS(filename);
   if (inGrid) {
-    return res.json({ available: true, recoverable: 'mongodb' });
+    if (shouldWarm && destPath.startsWith(uploadsDir + path.sep)) {
+      void restoreFileFromGridFS(filename, destPath).catch(() => {});
+    }
+    return res.json({ available: true, recoverable: 'mongodb', warming: shouldWarm });
   }
-  if (findTelegramRecoveryMeta(filename)) {
-    return res.json({ available: true, recoverable: 'telegram' });
+  const tgMeta = findTelegramRecoveryMeta(filename);
+  if (tgMeta) {
+    if (shouldWarm && destPath.startsWith(uploadsDir + path.sep)) {
+      void recoverTelegramFileToDisk(tgMeta, destPath).catch(() => {});
+    }
+    return res.json({ available: true, recoverable: 'telegram', warming: shouldWarm });
   }
   return res.json({ available: false });
 });
@@ -253,8 +311,10 @@ app.get('/api/download/app/:slug/:linkId', async (req: Request, res: Response) =
   if (!appItem) return res.status(404).send('App not found');
   const link = appItem.downloadLinks.find((l: any) => l.id === linkId) || appItem.downloadLinks[0];
   if (!link) return res.status(404).send('Download link not configured');
-  appItem.downloads = (appItem.downloads || 0) + 1;
-  db.save();
+  if (req.method === 'GET') {
+    appItem.downloads = (appItem.downloads || 0) + 1;
+    db.save();
+  }
   const rawUrl = String(link.url || '').trim();
   const cleanUrl = rawUrl.split('?')[0];
   const extFromUrl = path.extname(cleanUrl).toLowerCase();
@@ -262,9 +322,9 @@ app.get('/api/download/app/:slug/:linkId', async (req: Request, res: Response) =
   const safeFilename = `${appItem.slug}-${String(link.version).replace(/[^a-z0-9.]/gi, '-')}${packageExt}`.toLowerCase();
 
   if (cleanUrl.startsWith('/uploads/') || cleanUrl.startsWith('uploads/')) {
-    const filePath = await ensureUploadedFileOnDisk(cleanUrl);
-    if (filePath) {
-      return sendUploadedPackageFile(req, res, filePath, safeFilename);
+    const served = await serveOrStreamUpload(req, res, cleanUrl, safeFilename);
+    if (served || res.headersSent) {
+      return;
     }
     if (
       link.telegramFileId &&
