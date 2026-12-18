@@ -184,87 +184,113 @@ function detectApkFormatLabel(appItem: AppItem): string {
   return 'APK FILE';
 }
 
+function trimWordsClean(raw: string, maxChars: number): string {
+  const cleaned = String(raw || '').replace(/\s+/g, ' ').trim();
+  if (!cleaned || cleaned.length <= maxChars) return cleaned;
+  const slice = cleaned.slice(0, maxChars);
+  const lastSpace = slice.lastIndexOf(' ');
+  const cut = lastSpace > Math.floor(maxChars * 0.55) ? slice.slice(0, lastSpace) : slice;
+  return `${cut.replace(/[.,;:\-–]+$/, '').trim()}...`;
+}
+
+function extractCompactModHighlights(rawMod: string, isMod: boolean): string[] {
+  const stripped = String(rawMod || '')
+    // Drop trailing "Note: ..." / "Disclaimer: ..." blocks
+    .replace(/\b(note|disclaimer)\s*:[\s\S]*$/i, '')
+    .trim();
+
+  const rawItems = stripped
+    .split(/\r?\n+|[•|]+/)
+    .map((line) =>
+      line
+        // Strip leading bullets, heart/sparkle/check emojis
+        .replace(/^[\s•\-*▸►🔹🔸✔✅☑️❤️💗💖✨🔥⚡💎📌👉📲🎮🎵]+/gu, '')
+        // Drop parenthetical noise like "(if available)", "(if verified)"
+        .replace(/\((?:if\s+[^)]+|verified|supported|available)\)/gi, '')
+        .replace(/\s+/g, ' ')
+        .trim()
+    )
+    .filter((line) => {
+      if (!line || line.length < 3) return false;
+      if (/:$/.test(line)) return false; // skip section headings like "YouTube Music Mod Features:"
+      if (/^(mod\s*features?|features?|highlights?|note|disclaimer)\b/i.test(line) && line.length < 40) return false;
+      if (/only advertise features/i.test(line)) return false;
+      return true;
+    });
+
+  // Expand single comma-separated line into neat concise highlights if needed
+  const expanded =
+    rawItems.length === 1 && rawItems[0].includes(',')
+      ? rawItems[0].split(',').map((s) => s.trim()).filter((s) => s.length >= 3)
+      : rawItems;
+
+  const unique: string[] = [];
+  const seen = new Set<string>();
+  for (const item of expanded) {
+    const clean = trimWordsClean(item.replace(/[❤️💗💖✨🔥⚡✅💎📌👉]+$/gu, '').trim(), 42);
+    const key = clean.toLowerCase();
+    if (clean && !seen.has(key)) {
+      seen.add(key);
+      unique.push(clean);
+    }
+    if (unique.length >= 3) break;
+  }
+
+  if (unique.length === 0 && isMod) {
+    unique.push('Premium / MOD Unlocked');
+  }
+  return unique;
+}
+
 function buildTelegramChannelCaption(
   appItem: AppItem,
   origin: string,
   opts?: { isUpdate?: boolean }
 ): string {
-  const badge = opts?.isUpdate ? 'UPDATE' : 'NEW';
-  const title = escapeTelegramHtml(appItem.title.trim());
-  const rawPub = String(appItem.developer || 'AshApk').replace(/^#+/, '').trim();
-  const publisherTag = `#${escapeTelegramHtml(rawPub || 'AshApk')}`;
-  const version = escapeTelegramHtml(String(appItem.version || 'v1.0.0').replace(/^v+/i, '').trim() || '1.0.0');
+  const badgeEmoji = opts?.isUpdate ? '🔄' : '🆕';
+  const badgeText = opts?.isUpdate ? 'UPDATE' : 'NEW';
+  const title = escapeTelegramHtml(trimWordsClean(appItem.title.trim(), 56));
+  const publisherTag = escapeTelegramHtml(toTelegramHashtag(appItem.developer || 'AshApk', 'AshApk'));
+  const version = escapeTelegramHtml(String(appItem.version || '1.0.0').replace(/^v+/i, '').trim() || '1.0.0');
   const formatLabel = detectApkFormatLabel(appItem);
+  const sizeLabel = String(appItem.size || appItem.downloadLinks?.[0]?.size || '').trim();
   const typeTag = appItem.type === 'app' ? '#App' : '#Game';
   const catTag = toTelegramHashtag(appItem.category || 'Android', 'Android');
   const appPageUrl = `${origin.replace(/\/+$/, '')}/app/${encodeURIComponent(appItem.slug)}`;
 
-  const modRaw = String(appItem.modFeatures || '')
-    .split(/\r?\n+/)
-    .map((line) => line.replace(/^[\s•\-*]+/, '').trim())
-    .filter((line) => line && !/^note:/i.test(line))
-    .join(', ')
-    .replace(/\s+/g, ' ')
-    .trim();
-  const modText = modRaw || (appItem.isMod ? 'MOD / Premium Unlocked' : '');
+  const modHighlights = extractCompactModHighlights(appItem.modFeatures || '', Boolean(appItem.isMod));
+  const rawShort = trimWordsClean(String(appItem.shortDescription || ''), 85);
+  const includeShort = Boolean(
+    modHighlights.length === 0 &&
+      rawShort &&
+      rawShort.toLowerCase() !== appItem.title.trim().toLowerCase()
+  );
 
-  const rawShort = String(appItem.shortDescription || '')
-    .replace(/\s+/g, ' ')
-    .trim();
-  const includeShort = Boolean(rawShort && rawShort.toLowerCase() !== appItem.title.trim().toLowerCase());
+  const lines: string[] = [
+    `${badgeEmoji} <b>[${badgeText}]</b> • <b>${title}</b> ✅`,
+    '',
+    `📱 <b>App:</b> ${title}`,
+    `👤 <b>Publisher:</b> ${publisherTag}`,
+    `🏷 <b>Version:</b> <code>v${version}</code>${sizeLabel ? `  •  📦 <b>${escapeTelegramHtml(sizeLabel)}</b>` : ''}`,
+    `🗂 <b>Category:</b> ${typeTag} ${catTag}  •  <b>${formatLabel}</b>`,
+  ];
 
-  const makeCaption = (shortSlice: string, modSlice: string) => {
-    const lines: string[] = [
-      `🔄 <b>[${badge}]</b> 🔄`,
-      `- Title: <b>${title}</b>`,
-      `- Publisher: ${publisherTag}`,
-      `- Version: ${version}`,
-      `- Format: ${formatLabel}`,
-      `- Category: ${typeTag} ${catTag}`,
-    ];
-    if (shortSlice) {
-      lines.push(`- Short Info: ${escapeTelegramHtml(shortSlice)}`);
-    }
-    if (modSlice) {
-      lines.push(`- Mod Info: - <i>${escapeTelegramHtml(modSlice)}</i>`);
-    }
+  if (modHighlights.length > 0) {
     lines.push('');
-    lines.push('<b>Download Fast: ⬇️</b>');
-    lines.push(`➡️ ${escapeTelegramHtml(appPageUrl)}`);
-    return lines.join('\n');
-  };
-
-  const plainLen = (html: string) =>
-    html
-      .replace(/<[^>]+>/g, '')
-      .replace(/&amp;/g, '&')
-      .replace(/&lt;/g, '<')
-      .replace(/&gt;/g, '>').length;
-
-  let curShort = includeShort ? rawShort : '';
-  let curMod = modText;
-  let caption = makeCaption(curShort, curMod);
-
-  // Telegram sendPhoto caption limit is 1024 UTF-16 code units — keep safe margin <= 940
-  if (plainLen(caption) > 940 && curMod) {
-    const availForMod = Math.max(80, 940 - plainLen(makeCaption(curShort, '')) - 3);
-    if (curMod.length > availForMod) {
-      curMod = `${curMod.slice(0, availForMod).trim()}...`;
-      caption = makeCaption(curShort, curMod);
-    }
-  }
-  if (plainLen(caption) > 940 && curShort) {
-    const availForShort = Math.max(60, 940 - plainLen(makeCaption('', curMod)) - 3);
-    if (curShort.length > availForShort) {
-      curShort = `${curShort.slice(0, availForShort).trim()}...`;
-      caption = makeCaption(curShort, curMod);
-    }
-  }
-  if (plainLen(caption) > 980) {
-    caption = makeCaption(curShort.slice(0, 120), curMod.slice(0, 120));
+    lines.push('⚡ <b>Mod Info:</b>');
+    lines.push(
+      `<blockquote>${modHighlights.map((m) => `✅ ${escapeTelegramHtml(m)}`).join('\n')}</blockquote>`
+    );
+  } else if (includeShort) {
+    lines.push('');
+    lines.push(`✨ <i>${escapeTelegramHtml(rawShort)}</i>`);
   }
 
-  return caption;
+  lines.push('');
+  lines.push('⬇️ <b>Download Fast:</b>');
+  lines.push(`👉 ${escapeTelegramHtml(appPageUrl)}`);
+
+  return lines.join('\n');
 }
 
 async function resolveLocalImagePathForTelegram(rawUrl: string): Promise<string | null> {
@@ -382,6 +408,11 @@ export async function postAppAnnouncementToTelegramChannel(
 
   const origin = (opts?.origin || getSiteOrigin()).replace(/\/+$/, '');
   const caption = buildTelegramChannelCaption(appItem, origin, { isUpdate: opts?.isUpdate });
+  const appPageUrl = `${origin}/app/${encodeURIComponent(appItem.slug)}`;
+  const replyMarkup =
+    /^https:\/\/[^/]+/i.test(appPageUrl) && !/localhost|127\.0\.0\.1/i.test(appPageUrl)
+      ? { inline_keyboard: [[{ text: '⬇️ Download Fast', url: appPageUrl }]] }
+      : undefined;
 
   const mediaCandidates: Array<{ url: string; mode: 'photo-banner' | 'photo-icon' }> = [];
   const bannerUrl = String(appItem.banner || '').trim();
@@ -404,6 +435,7 @@ export async function postAppAnnouncementToTelegramChannel(
       photo: imageUrl,
       caption,
       parse_mode: 'HTML',
+      ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
     });
     if (directRes.ok && directRes.result?.message_id) {
       return { ok: true, messageId: Number(directRes.result.message_id) };
@@ -425,6 +457,7 @@ export async function postAppAnnouncementToTelegramChannel(
           form.append('photo', new Blob([arrBuf], { type: contentType }), `cover.${ext}`);
           form.append('caption', caption);
           form.append('parse_mode', 'HTML');
+          if (replyMarkup) form.append('reply_markup', JSON.stringify(replyMarkup));
 
           const uploadRes = await callTelegramBotApi(token, 'sendPhoto', form, 25000);
           if (uploadRes.ok && uploadRes.result?.message_id) {
@@ -459,6 +492,7 @@ export async function postAppAnnouncementToTelegramChannel(
           form.append('photo', new Blob([buf], { type: mime }), path.basename(localPath));
           form.append('caption', caption);
           form.append('parse_mode', 'HTML');
+          if (replyMarkup) form.append('reply_markup', JSON.stringify(replyMarkup));
 
           const res = await callTelegramBotApi(token, 'sendPhoto', form, 25000);
           if (res.ok && res.result?.message_id) {
@@ -536,6 +570,7 @@ export async function postAppAnnouncementToTelegramChannel(
     text: caption,
     parse_mode: 'HTML',
     disable_web_page_preview: false,
+    ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
   });
   if (msgRes.ok && msgRes.result?.message_id) {
     db.logActivity('TELEGRAM_CHANNEL_POST', `Posted ${appItem.title} (text) to ${channelId}`, 'telegram-channel');
